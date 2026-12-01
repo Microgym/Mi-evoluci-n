@@ -29,7 +29,7 @@
   const DEVICE_KEY = 'mh2:device';
   const ACCOUNT_KEY = 'micro-health-account-v1';        // se sincroniza
   const LEGACY_MARKER = 'miguel-evolucion-v4';
-  const APP_KEY_RE = /^(miguel-evolucion-|micro-health-|microhealth-|mi-evolucion-|mh\d+[-_])/;
+  const APP_KEY_RE = /^(miguel-evolucion-|micro-health-|microhealth-|mi-evolucion-)/;
   const NOSYNC_RE = /^(mi-evolucion-sync-|mi-evolucion-ai-|mh\d+_golf_search_|mh40-full-backup)/;
   const SPLIT_MIN_KEYS = 40;
   const TOMBSTONE = { $mh2del: 1 };
@@ -315,7 +315,7 @@
     for (let i = 0; i < LS.length; i++) {
       const k = RAW.key.call(LS, i); if (!k) continue;
       const base = k.replace(/^u:[^:]+:/, '');
-      if (base === 'mi-evolucion-sync-prev-local-backup-v1' || /^mh\d+_golf_search_/.test(base) || k.startsWith('mh2:conflicts:')) del.push(k);
+      if (base === 'mi-evolucion-sync-prev-local-backup-v1' || /^mh\d+_golf_search_/.test(base) || /^mh23-beta/.test(base) || k.startsWith('mh2:conflicts:')) del.push(k);
     }
     del.forEach(rdel);
     return del.length;
