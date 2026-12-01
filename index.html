@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#111827"><meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="MicroHealth"><link rel="manifest" href="../manifest.webmanifest">
-<link rel="apple-touch-icon" sizes="180x180" href="../apple-touch-icon.png">
-<link rel="icon" type="image/png" sizes="32x32" href="../favicon-32.png">
+<meta name="apple-mobile-web-app-title" content="MicroHealth"><link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <title>MicroHealth</title>
-<script src="../mh2-sync.js"></script>
+<script src="mh2-sync.js"></script>
 <script>MH2.bootApp();</script>
-<script src="../mh-images.js"></script>
+<script src="mh-images.js"></script>
 <!-- v22.3.165: Rutina 4 completa, fichas de imagen, vídeos y consulta de histórico transversal sin borrar sesiones -->
 <!-- v22.3.164: Vista de solo lectura de rutinas y vídeos navegables para las rutinas 1 y 2 -->
 <!-- v22.3.163: Visor independiente de vídeos con controles móviles y navegación completa en sesión activa -->
@@ -1401,7 +1401,7 @@
     <button type="button" onclick="setTrainingMockPeriod(365,this)">1 año</button>
   </div>
   <div class="mock-panel"><div class="mock-panel-head"><div class="mock-panel-title"><span class="mock-icon"><svg viewBox="0 0 24 24"><path d="M4 19V5"></path><path d="M4 19h16"></path><path d="M8 15v4"></path><path d="M12 10v9"></path><path d="M16 7v12"></path></svg></span><div><h3>Actividad del periodo</h3><p id="evoTrainingPeriodLabel">Últimos 7 días</p></div></div></div><div class="training-week-layout"><div id="evoTrainingWeekBars" class="week-bars period-bars"></div><div id="evoTrainingDayInfo" class="week-side-info"></div></div></div>
-  <div class="mock-panel"><div class="mock-panel-head"><div class="mock-panel-title"><span class="mock-icon"><svg viewBox="0 0 24 24"><path d="M7 8c2-3 8-3 10 0"></path><path d="M6 16c2-4 10-4 12 0"></path><path d="M12 5v14"></path></svg></span><div><h3>Distribución por grupos musculares</h3><p>Equilibrio hoy, mejores resultados mañana</p></div></div></div><div id="evoMuscleDistribution" class="../muscle-list"></div></div>
+  <div class="mock-panel"><div class="mock-panel-head"><div class="mock-panel-title"><span class="mock-icon"><svg viewBox="0 0 24 24"><path d="M7 8c2-3 8-3 10 0"></path><path d="M6 16c2-4 10-4 12 0"></path><path d="M12 5v14"></path></svg></span><div><h3>Distribución por grupos musculares</h3><p>Equilibrio hoy, mejores resultados mañana</p></div></div></div><div id="evoMuscleDistribution" class="muscle-list"></div></div>
   <div class="mock-panel">
     <div class="mock-panel-head">
       <div class="mock-panel-title"><span class="mock-icon"><svg viewBox="0 0 24 24"><path d="M8 4h8v4a4 4 0 0 1-8 0V4Z"></path><path d="M6 5H4v2a4 4 0 0 0 4 4"></path><path d="M18 5h2v2a4 4 0 0 1-4 4"></path><path d="M12 12v5"></path><path d="M8 21h8"></path><path d="M9 17h6"></path></svg></span><div><h3>Récords personales</h3><p>Supera tus límites</p></div></div>
@@ -2425,7 +2425,7 @@ function renderMuscleDistribution(){
   const total=Object.values(map).reduce((a,b)=>a+b,0)||1;
   const arr=Object.entries(map).sort((a,b)=>b[1]-a[1]).slice(0,6);
   h.innerHTML=arr.length
-    ? arr.map(([z,n])=>`<div class="../muscle-row"><b>${z}</b><div class="../muscle-track"><div class="../muscle-fill" style="width:${n/total*100}%"></div></div><span class="../muscle-pct">${Math.round(n/total*100)}%</span></div>`).join('')
+    ? arr.map(([z,n])=>`<div class="muscle-row"><b>${z}</b><div class="muscle-track"><div class="muscle-fill" style="width:${n/total*100}%"></div></div><span class="muscle-pct">${Math.round(n/total*100)}%</span></div>`).join('')
     : `<div class="empty">No hay entrenamientos en el periodo ${fechaES(start)} → ${fechaES(today())}.</div>`;
 }
 function renderPRStrip(){const h=document.getElementById('evoPRStrip');if(!h)return;const prs=[];const by={};(db.entreno||[]).filter(r=>isStrengthRecord(r)&&dateInElapsedPeriod(r.fecha,trainingMockDays,today())).forEach(r=>{const kg=bestLoadFromRecord(r);if(!kg)return;const k=normText(r.ej||'');if(!by[k]||kg>by[k].kg)by[k]={name:r.ej,kg};});Object.values(by).sort((a,b)=>b.kg-a.kg).slice(0,3).forEach(x=>prs.push(x));h.innerHTML=prs.length?prs.map(x=>`<div class="pr-box"><span class="mock-icon"><svg viewBox="0 0 24 24"><path d="M3 10v4"></path><path d="M6 8v8"></path><path d="M18 8v8"></path><path d="M21 10v4"></path><path d="M6 12h12"></path></svg></span><div><small>${x.name}</small><b>${fmtMock(x.kg,1)} kg</b><em>Récord actual</em></div></div>`).join(''):'<div class="empty">Aún no hay récords con carga.</div>';}
@@ -10818,7 +10818,7 @@ function renderExerciseCatalog(){
  ensureCatalogImages();
  if(!routineDraft)return;
  const zones=['Todos','Hombro','Pecho','Espalda','Bíceps','Tríceps','Pierna','Glúteo','Abdomen','Cardio','Movilidad'];
- muscleChips.innerHTML=zones.map(z=>`<button class="../muscle-chip" onclick="selectZone('${z}')">${z}</button>`).join('');
+ muscleChips.innerHTML=zones.map(z=>`<button class="muscle-chip" onclick="selectZone('${z}')">${z}</button>`).join('');
  const q=normText(exerciseSearch.value||'');
  const items=visibleExerciseCatalog().filter(x=>(selectedZone==='Todos'||x.zone===selectedZone)&&(!q||normText(x.name+' '+x.zone+' '+x.equipment).includes(q)));
  exerciseCatalog.innerHTML=items.length?items.map(x=>`<button class="exercise-card" onclick="openExerciseDetail('${x.id}')"><div class="pic">${exerciseSelectedImage(x)?`<img src="${exerciseSelectedImage(x)}" alt="${x.name}" loading="lazy">`:exerciseIllustration(x)}</div><b>${x.name}</b><div style="margin:5px 0">${routineExerciseCategoryBadge({tipo:x.tipo,ej:x.name})}</div><small>${x.zone} · ${x.equipment||modalidadES(x.modalidad)}</small></button>`).join(''):'<div class="empty">No encuentro ejercicios con ese filtro.</div>';
@@ -12367,7 +12367,7 @@ function volumeFigure(side,muscles,gender='male'){
  // v22.3.04: capas derivadas de los píxeles de la propia ilustración; sin polígonos ni desplazamientos.
  // Si un músculo no tiene máscara anatómica verificable, permanece gris.
  if(!female){
-  const layers=side==='front'?[["Pectorales", "../muscle-front-pectorales.png"], ["Deltoides", "../muscle-front-deltoides.png"], ["Bíceps", "../muscle-front-biceps.png"], ["Cuádriceps", "../muscle-front-cuádriceps.png"]]:[["Deltoides", "../muscle-back-deltoides.png"], ["Dorsales", "../muscle-back-dorsales.png"], ["Glúteos", "../muscle-back-gluteos.png"], ["Isquiotibiales", "../muscle-back-isquiotibiales.png"]];
+  const layers=side==='front'?[["Pectorales", "muscle-front-pectorales.png"], ["Deltoides", "muscle-front-deltoides.png"], ["Bíceps", "muscle-front-biceps.png"], ["Cuádriceps", "muscle-front-cuádriceps.png"]]:[["Deltoides", "muscle-back-deltoides.png"], ["Dorsales", "muscle-back-dorsales.png"], ["Glúteos", "muscle-back-gluteos.png"], ["Isquiotibiales", "muscle-back-isquiotibiales.png"]];
   const base=`<img class="volume-layer-base" src="./muscle-${side}-base.webp" alt="Anatomía masculina, vista ${side==='front'?'frontal':'posterior'}" draggable="false">`;
   const highlights=layers.filter(([muscle])=>values[muscle]>0).map(([muscle,file])=>`<img class="volume-layer-color" src="./${file}" alt="" aria-hidden="true" draggable="false">`).join('');
   return `<div class="volume-anatomy-layers" role="img" aria-label="Vista ${side==='front'?'frontal':'posterior'}: músculos trabajados resaltados según la sesión">${base}${highlights}</div>`;
