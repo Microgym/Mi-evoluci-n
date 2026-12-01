@@ -195,7 +195,7 @@
     return meta;
   }
   function newMeta() { meta = { lastPull: null, lastSyncAt: null, s: {} }; return meta; }
-  function saveMeta() { rset(metaKey(), JSON.stringify(meta)); }
+  function saveMeta() { safeSet(metaKey(), JSON.stringify(meta)); }
 
   function installStoragePatch() {
     SP.getItem = function (k) {
@@ -306,6 +306,33 @@
     return rows;
   }
 
+  /* ---------------- espacio en el navegador ---------------- */
+  // Safari permite unos 5 MB por web. Si no cabe, se borran primero cosas prescindibles:
+  // la copia de la sincronización antigua, cachés de búsquedas de golf y copias de conflictos.
+  const isQuota = e => e && (e.name === 'QuotaExceededError' || e.code === 22 || e.code === 1014 || /quota/i.test(String(e.message)));
+  function freeSpace() {
+    const del = [];
+    for (let i = 0; i < LS.length; i++) {
+      const k = RAW.key.call(LS, i); if (!k) continue;
+      const base = k.replace(/^u:[^:]+:/, '');
+      if (base === 'mi-evolucion-sync-prev-local-backup-v1' || /^mh\d+_golf_search_/.test(base) || k.startsWith('mh2:conflicts:')) del.push(k);
+    }
+    del.forEach(rdel);
+    return del.length;
+  }
+  function quotaError() {
+    const e = new Error('No queda espacio en el almacenamiento de este navegador para guardar tus datos (Safari permite unos 5 MB por web). Escríbeme y lo revisamos: no se ha borrado nada de tu cuenta.');
+    e.quota = true; return e;
+  }
+  function safeSet(k, v) {
+    try { rset(k, v); }
+    catch (e) {
+      if (!isQuota(e)) throw e;
+      if (!freeSpace()) throw quotaError();
+      try { rset(k, v); } catch (e2) { if (isQuota(e2)) throw quotaError(); throw e2; }
+    }
+  }
+
   /* ---------------- aplicar datos remotos ---------------- */
   function backupConflict(store, section, data) {
     try {
@@ -365,8 +392,8 @@
         }
         objChanged = true; applied++;
       }
-      if (rawChanged) { if (rawOut === null) rdel(full); else rset(full, rawOut); }
-      else if (objChanged) rset(full, JSON.stringify(obj));
+      if (rawChanged) { if (rawOut === null) rdel(full); else safeSet(full, rawOut); }
+      else if (objChanged) safeSet(full, JSON.stringify(obj));
     }
     return applied;
   }
