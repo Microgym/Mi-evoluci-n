@@ -144,9 +144,11 @@
     d.innerHTML = `<summary>Plan nutricional</summary><div class="data-edit-body mhp-data">
       <p id="mhPlanDataInfo" class="mhp-note"></p>
       <div class="mhp-data-actions">
-        <label class="primary-small mhp-import">Importar plan (.json)<input type="file" id="mhPlanFile" accept=".json,application/json" hidden></label>
+        <label class="primary-small mhp-import">Importar PDF de mi nutricionista<input type="file" id="mhPlanPdf" accept=".pdf,application/pdf" hidden></label>
+        <label class="set-add mhp-import">Importar archivo .json<input type="file" id="mhPlanFile" accept=".json,application/json" hidden></label>
         <button type="button" class="set-add" id="mhPlanRemove">Quitar plan</button>
-      </div></div>`;
+      </div>
+      <p id="mhPlanPdfStatus" class="mhp-note"></p></div>`;
     after.parentNode.insertBefore(d, after.nextSibling);
     const info = () => {
       const p = getPlan(), el = document.getElementById('mhPlanDataInfo');
@@ -164,6 +166,39 @@
         info(); paint();
         alert('Plan cargado. Lo verás en Mi día, en «Hoy toca».');
       } catch (e) { alert('Ese archivo no es un plan nutricional válido para MicroHealth.'); }
+    });
+    d.querySelector('#mhPlanPdf').addEventListener('change', async ev => {
+      const f = ev.target.files && ev.target.files[0]; ev.target.value = '';
+      if (!f) return;
+      const stEl = document.getElementById('mhPlanPdfStatus');
+      const say = t => { if (stEl) stEl.textContent = t; };
+      if (f.size > 10 * 1024 * 1024) { alert('El PDF es demasiado grande (máximo 10 MB).'); return; }
+      if (!confirm('El PDF se enviará a la IA de MicroHealth para leerlo y pasarlo al formato de la app. Cuenta como una consulta de IA.\n\n¿Continuar?')) return;
+      try {
+        say('Leyendo el plan con la IA… puede tardar hasta un minuto.');
+        const dataUrl = await new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => ko(r.error); r.readAsDataURL(f); });
+        const base = window.MHPLAN_AI_URL || (typeof getAiBackendUrl === 'function' ? getAiBackendUrl() : 'https://mi-evolucion-foof-ai.miguel-ferrer.workers.dev');
+        const resp = await fetch(base + '/parse-nutrition-plan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pdfDataUrl: String(dataUrl).replace(/^data:[^;]*;/, 'data:application/pdf;') }) });
+        const out = await resp.json().catch(() => ({}));
+        if (!resp.ok || !out.plan) throw new Error(out.error || ('Error ' + resp.status));
+        const plan = out.plan, n = plan.ciclo.length;
+        let w = 1;
+        if (n > 1) {
+          const a = prompt('Este plan tiene un ciclo de ' + n + ' semanas.\n¿Qué semana del ciclo estás haciendo ESTA semana? (1 a ' + n + ')', '1');
+          if (a === null) { say('Importación cancelada.'); return; }
+          w = Math.min(n, Math.max(1, parseInt(a, 10) || 1));
+        }
+        const t = Date.parse(todayIso() + 'T12:00:00Z'), dow = (new Date(t).getUTCDay() + 6) % 7;   // 0 = lunes
+        plan.inicio = new Date(t - (dow + (w - 1) * 7) * 86400000).toISOString().slice(0, 10);
+        if (!validPlan(plan)) throw new Error('El plan leído no está completo.');
+        const lunes = plan.menus[plan.ciclo[0]][1];
+        const opts = ['desayuno', 'almuerzo', 'merienda'].map(k => (plan.opciones[k] || []).length);
+        const ok = confirm('Plan leído: ' + plan.nombre + '\n\n· Ciclo de ' + n + ' semana' + (n > 1 ? 's' : '') + ' (esta semana es la ' + w + ')\n· Opciones: ' + opts[0] + ' de desayuno, ' + opts[1] + ' de media mañana, ' + opts[2] + ' de merienda\n· Ejemplo, lunes: ' + lunes.comida.texto + ' / ' + lunes.cena.texto + '\n\n¿Guardar este plan?' + (getPlan() ? ' Sustituirá al que tienes ahora.' : ''));
+        if (!ok) { say('No se ha guardado.'); return; }
+        localStorage.setItem(PLAN_KEY, JSON.stringify(plan));
+        info(); paint(); say('');
+        alert('Plan guardado. Lo verás en Mi día, en «Hoy toca». Revisa los primeros días que los platos coinciden con tu PDF.');
+      } catch (e) { say(''); alert('No se pudo importar el plan: ' + (e && e.message ? e.message : e)); }
     });
     d.querySelector('#mhPlanRemove').addEventListener('click', () => {
       if (!confirm('¿Quitar el plan nutricional? Lo que ya registraste en Comidas no se borra.')) return;
