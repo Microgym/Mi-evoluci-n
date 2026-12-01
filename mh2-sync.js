@@ -909,6 +909,7 @@
 
   async function startSync() {
     injectUi();
+    checkStorageWarning();
     setStatus('syncing', 'Comprobando datos…');
     await refreshFromCloud(true);
     syncFiles().catch(() => { });
@@ -979,6 +980,23 @@
     return { used: (u && u[0] && u[0].calls) || 0, limit: (p && p[0] && p[0].ai_daily_limit) || 0 };
   }
 
+  /* ---------------- espacio usado en este navegador ---------------- */
+  // Safari admite en la práctica unos 2,5 millones de caracteres por web (cuenta 2 bytes por carácter).
+  const STORAGE_LIMIT = 2500000;
+  function storageUsage() {
+    let used = 0;
+    for (let i = 0; i < LS.length; i++) { const k = RAW.key.call(LS, i); if (k == null) continue; const v = RAW.get.call(LS, k); used += k.length + (v ? v.length : 0); }
+    return { used, pct: Math.round(used / STORAGE_LIMIT * 100) };
+  }
+  function checkStorageWarning() {
+    const u = storageUsage();
+    if (u.pct < 85) return;
+    const day = new Date().toISOString().slice(0, 10);
+    if (rget('mh2:storageWarned') === day) return;
+    try { rset('mh2:storageWarned', day); } catch (e) { }
+    setTimeout(() => alert('Aviso de MicroHealth: el almacenamiento de este navegador está al ' + u.pct + ' %.\n\nTus datos están a salvo en tu cuenta, pero conviene ampliar el espacio de la app pronto. Coméntaselo a Miguel.'), 1500);
+  }
+
   /* ---------------- interfaz dentro de la app ---------------- */
   function timeAgo(iso) {
     if (!iso) return 'nunca';
@@ -1024,6 +1042,7 @@
         <div class="mh2-acc-row"><span>Última sincronización</span><b id="mh2Last">—</b></div>
         <div class="mh2-acc-row"><span>Fotos y documentos</span><b id="mh2Files">—</b></div>
         <div class="mh2-acc-row"><span>Consultas de IA hoy</span><b id="mh2Ai">—</b></div>
+        <div class="mh2-acc-row"><span>Espacio usado en este dispositivo</span><b id="mh2Space">—</b></div>
         <div class="mh2-acc-actions">
           <button type="button" class="primary-small" id="mh2SyncNow">Sincronizar ahora</button>
           <button type="button" class="set-add" id="mh2PassToggle">Cambiar contraseña</button>
@@ -1068,9 +1087,12 @@
       if (dot) dot.className = 'mh2-dot ' + status.state;
       if (st) st.textContent = status.msg || '—';
       if (last) last.textContent = timeAgo(meta && meta.lastSyncAt);
+      const sp = document.getElementById('mh2Space');
+      const u = storageUsage();
+      if (sp) { sp.textContent = (u.used < 1e6 ? Math.max(1, Math.round(u.used / 1000)) + ' KB' : (u.used / 1e6).toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' MB') + ' · ' + u.pct + ' %'; sp.style.color = u.pct >= 85 ? '#b91c1c' : u.pct >= 70 ? '#b45309' : ''; }
       const fl = document.getElementById('mh2Files');
       if (fl) fl.textContent = filesState.state === 'error' ? 'Error: ' + filesState.msg.slice(0, 60) : (fqueue.length ? 'Subiendo ' + fqueue.length + '…' : (filesState.state === 'ok' ? 'Al día' : '—'));
-      if (summary) summary.textContent = (status.state === 'ok' ? '✓ ' : '') + (status.msg || ctx.email);
+      if (summary) summary.textContent = u.pct >= 70 ? '⚠ Espacio al ' + u.pct + ' %' : (status.state === 'ok' ? '✓ ' : '') + (status.msg || ctx.email);
     }
     listeners.add(render);
     render();
@@ -1083,6 +1105,6 @@
     computeCtx: s => (ctx = computeCtx(s)), setCtxFromSession: () => { const s = readSession(); if (s) ctx = computeCtx(s); return ctx; },
     pushNow, pull: () => pull(), logout, status: () => status, absUrl,
     _dbg: () => ({ pushing: !!pushing, pushTimer: !!pushTimer, pushAgain, lastCheck }),
-    syncFiles: () => syncFiles(), filesState: () => Object.assign({ queue: fqueue.length }, filesState)
+    syncFiles: () => syncFiles(), storageUsage: () => storageUsage(), filesState: () => Object.assign({ queue: fqueue.length }, filesState)
   };
 })();
