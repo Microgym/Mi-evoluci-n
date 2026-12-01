@@ -296,7 +296,7 @@
     const rows = [];
     const pageSize = 500;
     for (let offset = 0; ; offset += pageSize) {
-      let q = 'user_data?select=store,section,data,version,updated_at&order=updated_at.asc,store.asc,section.asc&limit=' + pageSize + '&offset=' + offset;
+      let q = 'user_data?select=store,section,data,version,updated_at&store=neq.' + FILES_STORE + '&order=updated_at.asc,store.asc,section.asc&limit=' + pageSize + '&offset=' + offset;
       if (since) q += '&updated_at=gt.' + enc(since);
       if (excludeSelf) q += '&or=' + enc('(device_id.is.null,device_id.neq.' + deviceId() + ')');
       const page = await rest('GET', q);
@@ -564,6 +564,322 @@
     await pushNow();
   }
 
+  /* =====================================================================
+   * FOTOS Y DOCUMENTOS (IndexedDB) -> Supabase Storage
+   * Cada registro se describe en una fila de user_data (store 'mh2-files')
+   * y sus archivos se suben al almacenamiento privado del usuario.
+   * ===================================================================== */
+  const FILES_STORE = 'mh2-files';
+  const BUCKET = 'user-files';
+  const SCHEMAS = {
+    'mi-evolucion-progress-photos': { photos: { keyPath: 'id', autoIncrement: true, indexes: [['fecha', 'fecha']] } },
+    'micro-health-bp-photos-v1': { photos: { keyPath: 'id' } },
+    'micro-health-medication-files-v1': { files: { keyPath: 'id' } },
+    'micro-health-citas-archivos-v1': { files: {} }
+  };
+  const OS = window.IDBObjectStore ? IDBObjectStore.prototype : null;
+  const IDB_ORIG = OS ? { add: OS.add, put: OS.put, del: OS.delete, clear: OS.clear } : null;
+  let fmeta = null, fqueue = [], filesTimer = null, filesRunning = null, filesAgain = false;
+  let filesState = { pending: 0, state: 'idle', msg: '' };
+
+  const idbPrefix = () => (ctx && ctx.ns ? 'u_' + ctx.uid + '_' : '');
+  function baseDbName(name) { const p = idbPrefix(); return p && name.startsWith(p) ? name.slice(p.length) : (p ? null : name); }
+  function canon(v) {                       // JSON con claves ordenadas (Postgres reordena las claves)
+    if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
+    if (v && typeof v === 'object') return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}';
+    return JSON.stringify(v === undefined ? null : v);
+  }
+  const fSection = (db, store, key) => db + '|' + store + '|' + JSON.stringify(key);
+  function fParse(section) { const a = section.indexOf('|'), b = section.indexOf('|', a + 1); return { db: section.slice(0, a), store: section.slice(a + 1, b), key: JSON.parse(section.slice(b + 1)) }; }
+  const fMetaKey = () => 'mh2:fmeta:' + ctx.uid;
+  const fQueueKey = () => 'mh2:fqueue:' + ctx.uid;
+  function loadFMeta() { try { fmeta = JSON.parse(rget(fMetaKey()) || 'null'); } catch (e) { fmeta = null; } try { fqueue = JSON.parse(rget(fQueueKey()) || '[]'); } catch (e) { fqueue = []; } }
+  const saveFMeta = () => safeSet(fMetaKey(), JSON.stringify(fmeta));
+  const saveFQueue = () => { safeSet(fQueueKey(), JSON.stringify(fqueue)); filesState.pending = fqueue.length; };
+  function uniqueId() { return Date.now() * 1000 + Math.floor(Math.random() * 1000); }
+
+  function installIdbTracking() {
+    if (!OS) return;
+    const track = (store) => { try { const db = baseDbName(store.transaction.db.name); return db && SCHEMAS[db] && SCHEMAS[db][store.name] ? db : null; } catch (e) { return null; } };
+    const wrapWrite = method => function (value, key) {
+      const db = track(this);
+      if (db) {
+        const sch = SCHEMAS[db][this.name];
+        if (sch.autoIncrement && value && typeof value === 'object' && value[sch.keyPath] == null) value[sch.keyPath] = uniqueId();
+      }
+      const req = IDB_ORIG[method].apply(this, arguments);
+      if (db) { const st = this.name; req.addEventListener('success', () => queueFile({ db, store: st, key: req.result })); }
+      return req;
+    };
+    OS.add = wrapWrite('add');
+    OS.put = wrapWrite('put');
+    OS.delete = function (key) {
+      const db = track(this), req = IDB_ORIG.del.apply(this, arguments);
+      if (db) { const st = this.name; req.addEventListener('success', () => queueFile(key instanceof IDBKeyRange ? { db, store: st, full: true } : { db, store: st, key })); }
+      return req;
+    };
+    OS.clear = function () {
+      const db = track(this), req = IDB_ORIG.clear.apply(this, arguments);
+      if (db) { const st = this.name; req.addEventListener('success', () => queueFile({ db, store: st, full: true })); }
+      return req;
+    };
+  }
+  function queueFile(item) {
+    if (!fmeta) loadFMeta();
+    const id = item.full ? item.db + '|' + item.store + '|*' : fSection(item.db, item.store, item.key);
+    if (!fqueue.some(q => q.id === id)) fqueue.push(Object.assign({ id }, item));
+    try { saveFQueue(); } catch (e) { }
+    clearTimeout(filesTimer);
+    filesTimer = setTimeout(() => { filesTimer = null; syncFiles().catch(() => { }); }, 3000);
+  }
+
+  /* ---- IndexedDB a bajo nivel (sin pasar por el seguimiento) ---- */
+  function idbOpen(name) {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(name, 1);
+      req.onupgradeneeded = () => {
+        const d = req.result;
+        for (const [st, sch] of Object.entries(SCHEMAS[name] || {})) {
+          if (d.objectStoreNames.contains(st)) continue;
+          const opts = {}; if (sch.keyPath) opts.keyPath = sch.keyPath; if (sch.autoIncrement) opts.autoIncrement = true;
+          const os = d.createObjectStore(st, opts);
+          (sch.indexes || []).forEach(([n, p]) => os.createIndex(n, p));
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+      req.onblocked = () => reject(new Error('IndexedDB bloqueada'));
+    });
+  }
+  function idbTx(name, store, mode, fn) {
+    return idbOpen(name).then(d => new Promise((resolve, reject) => {
+      let out;
+      try {
+        const t = d.transaction(store, mode), os = t.objectStore(store);
+        out = fn(os);
+        t.oncomplete = () => { d.close(); resolve(out && 'result' in out && out.readyState ? out.result : out); };
+        t.onerror = () => { d.close(); reject(t.error); };
+        t.onabort = () => { d.close(); reject(t.error || new Error('abort')); };
+      } catch (e) { d.close(); reject(e); }
+    }));
+  }
+  const idbGet = (db, st, key) => idbTx(db, st, 'readonly', os => os.get(key));
+  const idbAllKeys = (db, st) => idbTx(db, st, 'readonly', os => os.getAllKeys());
+  function idbPutRaw(db, st, value, key) {
+    const sch = SCHEMAS[db][st];
+    return idbTx(db, st, 'readwrite', os => sch.keyPath ? IDB_ORIG.put.call(os, value) : IDB_ORIG.put.call(os, value, key));
+  }
+  const idbDelRaw = (db, st, key) => idbTx(db, st, 'readwrite', os => IDB_ORIG.del.call(os, key));
+
+  /* ---- empaquetar / desempaquetar registros ---- */
+  async function packRecord(rec) {
+    const blobs = [];
+    async function walk(v) {
+      if (v instanceof Blob) { blobs.push(v); return { $mh2blob: blobs.length - 1, type: v.type || '', name: v.name || null, size: v.size, lm: v.lastModified || null }; }
+      if (typeof v === 'string' && v.length > 20000 && /^data:[^;,]+;base64,/.test(v)) {
+        const b = await (await origFetch(v)).blob(); blobs.push(b);
+        return { $mh2dataurl: blobs.length - 1, h: hash(v), size: v.length };
+      }
+      if (v instanceof Date) return { $mh2date: v.toISOString() };
+      if (Array.isArray(v)) { const o = []; for (const x of v) o.push(await walk(x)); return o; }
+      if (v && typeof v === 'object') { const o = {}; for (const k of Object.keys(v)) o[k] = await walk(v[k]); return o; }
+      return v === undefined ? null : v;
+    }
+    const data = await walk(rec);
+    return { data, blobs, fp: hash(canon(data)) };
+  }
+  async function unpackRecord(data, files) {
+    async function walk(v) {
+      if (Array.isArray(v)) { const o = []; for (const x of v) o.push(await walk(x)); return o; }
+      if (v && typeof v === 'object') {
+        if ('$mh2blob' in v) { const b = files[v.$mh2blob]; return v.name ? new File([b], v.name, { type: b.type || v.type, lastModified: v.lm || Date.now() }) : b; }
+        if ('$mh2dataurl' in v) { const b = files[v.$mh2dataurl]; return await new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => ko(r.error); r.readAsDataURL(b); }); }
+        if ('$mh2date' in v) return new Date(v.$mh2date);
+        const o = {}; for (const k of Object.keys(v)) o[k] = await walk(v[k]); return o;
+      }
+      return v;
+    }
+    return walk(data);
+  }
+  async function shrinkImage(blob) {
+    if (!/^image\//.test(blob.type || '') || blob.size < 450000 || /gif|svg/.test(blob.type)) return blob;
+    try {
+      const url = URL.createObjectURL(blob);
+      const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = url; });
+      const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      const out = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.82));
+      return out && out.size < blob.size ? out : blob;
+    } catch (e) { return blob; }
+  }
+
+  /* ---- almacenamiento (Supabase Storage) ---- */
+  async function storageCall(method, path, body, headers) {
+    const go = async () => origFetch(CFG.url + '/storage/v1/' + path, {
+      method, body,
+      headers: Object.assign({ apikey: CFG.key, Authorization: 'Bearer ' + await getToken() }, headers || {})
+    });
+    let r = await go();
+    if (!r.ok && (r.status === 401 || /jwt|exp/i.test(await r.clone().text()))) { await refresh(); r = await go(); }
+    if (!r.ok) { const e = new Error('Storage ' + r.status + ': ' + (await r.text()).slice(0, 160)); e.status = r.status; throw e; }
+    return r;
+  }
+  const objPath = (section, i, fp) => ctx.uid + '/f/' + hash(section) + '-' + fp + '-' + i;
+  async function uploadBlob(path, blob) {
+    await storageCall('POST', 'object/' + BUCKET + '/' + path, blob, { 'x-upsert': 'true', 'Content-Type': blob.type || 'application/octet-stream' });
+  }
+  async function downloadBlob(path) { return (await storageCall('GET', 'object/authenticated/' + BUCKET + '/' + path)).blob(); }
+  async function removeBlobs(paths) {
+    if (!paths || !paths.length) return;
+    try { await storageCall('DELETE', 'object/' + BUCKET, JSON.stringify({ prefixes: paths }), { 'Content-Type': 'application/json' }); } catch (e) { }
+  }
+  async function putManifest(section, data) {
+    const res = await rest('POST', 'user_data?on_conflict=user_id,store,section&select=version', [{ store: FILES_STORE, section, data, device_id: deviceId() }], 'resolution=merge-duplicates,return=representation');
+    return res && res[0] ? res[0].version : null;
+  }
+
+  /* ---- subir un registro ---- */
+  async function uploadRecord(db, st, key) {
+    const section = fSection(db, st, key);
+    const rec = await idbGet(db, st, key);
+    const m = fmeta.s[section];
+    if (rec === undefined) {
+      if (m && !m.del) {
+        const v = await putManifest(section, TOMBSTONE);
+        await removeBlobs(m.paths);
+        fmeta.s[section] = { v, del: true };
+      }
+      return;
+    }
+    const p = await packRecord(rec);
+    if (m && !m.del && m.lfp === p.fp) return;                 // sin cambios
+    const paths = [];
+    for (let i = 0; i < p.blobs.length; i++) {
+      const b = await shrinkImage(p.blobs[i]);
+      const path = objPath(section, i, p.fp);
+      await uploadBlob(path, b);
+      paths.push(path);
+    }
+    const v = await putManifest(section, { rec: p.data, paths });
+    if (m && m.paths) await removeBlobs(m.paths.filter(x => !paths.includes(x)));
+    fmeta.s[section] = { v, lfp: p.fp, paths };
+  }
+  async function fullScan(db, st) {
+    let keys = [];
+    try { keys = await idbAllKeys(db, st); } catch (e) { keys = []; }
+    const prefix = db + '|' + st + '|';
+    const local = new Set(keys.map(k => fSection(db, st, k)));
+    for (const k of keys) await uploadRecord(db, st, k);
+    for (const section of Object.keys(fmeta.s)) {
+      if (section.startsWith(prefix) && !fmeta.s[section].del && !local.has(section)) await uploadRecord(db, st, fParse(section).key);
+    }
+  }
+
+  /* ---- descargar cambios de otros dispositivos ---- */
+  async function applyFileRow(r, dirty) {
+    const { db, store: st, key } = fParse(r.section);
+    if (!SCHEMAS[db] || !SCHEMAS[db][st]) return false;
+    const m = fmeta.s[r.section];
+    if (m && m.v === r.version) return false;
+    if (dirty.has(r.section)) return false;                     // cambiado aquí: gana lo de aquí
+    if (isTomb(r.data)) {
+      await idbDelRaw(db, st, key);
+      fmeta.s[r.section] = { v: r.version, del: true };
+      return true;
+    }
+    const files = [];
+    for (const path of r.data.paths || []) files.push(await downloadBlob(path));
+    const rec = await unpackRecord(r.data.rec, files);
+    await idbPutRaw(db, st, rec, key);
+    const p = await packRecord(rec);
+    fmeta.s[r.section] = { v: r.version, lfp: p.fp, paths: r.data.paths || [] };
+    return true;
+  }
+  async function fetchFileRows(since, excludeSelf) {
+    const rows = [];
+    for (let offset = 0; ; offset += 200) {
+      let q = 'user_data?select=section,data,version,updated_at&store=eq.' + FILES_STORE + '&order=updated_at.asc,section.asc&limit=200&offset=' + offset;
+      if (since) q += '&updated_at=gt.' + enc(since);
+      if (excludeSelf) q += '&or=' + enc('(device_id.is.null,device_id.neq.' + deviceId() + ')');
+      const page = await rest('GET', q);
+      rows.push(...page);
+      if (page.length < 200) break;
+    }
+    return rows;
+  }
+
+  /* ---- primera vez en este dispositivo ---- */
+  async function initialFiles() {
+    fmeta = { lastPull: null, s: {} };
+    const rows = await fetchFileRows(null, false);
+    const remote = new Map(rows.map(r => [r.section, r]));
+    for (const [db, stores] of Object.entries(SCHEMAS)) {
+      for (const [st, sch] of Object.entries(stores)) {
+        let keys = [];
+        try { keys = await idbAllKeys(db, st); } catch (e) { keys = []; }
+        for (const k of keys) {
+          const section = fSection(db, st, k), r = remote.get(section);
+          if (!r || isTomb(r.data)) { queueFile({ db, store: st, key: k }); continue; }
+          const rec = await idbGet(db, st, k), p = await packRecord(rec);
+          if (hash(canon(r.data.rec)) === p.fp) { fmeta.s[section] = { v: r.version, lfp: p.fp, paths: r.data.paths || [] }; continue; }
+          if (sch.autoIncrement) {
+            // Mismo número en otro dispositivo pero distinto contenido: se renumera la de aquí.
+            const nid = uniqueId(); rec[sch.keyPath] = nid;
+            await idbPutRaw(db, st, rec); await idbDelRaw(db, st, k);
+            queueFile({ db, store: st, key: nid });
+          }
+          // en otro caso, la versión de la nube sustituye a la de aquí (se aplica abajo)
+        }
+      }
+    }
+    const dirty = new Set(fqueue.map(q => q.id));
+    for (const r of rows) { try { await applyFileRow(r, dirty); } catch (e) { console.warn('MH2 files', e); } }
+    if (rows.length) fmeta.lastPull = rows[rows.length - 1].updated_at;
+    saveFMeta();
+  }
+
+  /* ---- ciclo completo ---- */
+  function syncFiles() {
+    if (filesRunning) { filesAgain = true; return filesRunning; }
+    filesRunning = (async () => {
+      await 0;
+      try {
+        if (!fmeta) loadFMeta();
+        if (!fmeta) await initialFiles();
+        let applied = 0;
+        do {
+          filesAgain = false;
+          // 1) subir lo pendiente de este dispositivo
+          while (fqueue.length) {
+            const q = fqueue[0];
+            filesState.state = 'syncing';
+            if (q.full) await fullScan(q.db, q.store); else await uploadRecord(q.db, q.store, q.key);
+            fqueue.shift(); saveFQueue(); saveFMeta();
+          }
+          // 2) bajar lo nuevo de otros dispositivos
+          const rows = await fetchFileRows(fmeta.lastPull, true);
+          const dirty = new Set(fqueue.map(q => q.id));
+          for (const r of rows) { if (await applyFileRow(r, dirty)) applied++; }
+          if (rows.length) fmeta.lastPull = rows[rows.length - 1].updated_at;
+          saveFMeta();
+        } while (filesAgain || fqueue.length);
+        filesState = { pending: 0, state: 'ok', msg: '' };
+        if (applied) { ['renderProgressPhotos'].forEach(fn => { try { typeof window[fn] === 'function' && window[fn](); } catch (e) { } }); }
+        listeners.forEach(fn => { try { fn(status); } catch (e) { } });
+        return applied;
+      } catch (e) {
+        console.warn('MH2 files', e);
+        filesState = { pending: fqueue.length, state: 'error', msg: e.message };
+        listeners.forEach(fn => { try { fn(status); } catch (x) { } });
+        throw e;
+      } finally { filesRunning = null; }
+    })();
+    return filesRunning;
+  }
+
   /* ---------------- arranque de la app (index.html) ---------------- */
   function bootApp() {
     const s = readSession();
@@ -585,6 +901,7 @@
     window.MH2_DEFAULT_GYMS = legacyDefaults ? ['Gimnasio Atalanta', 'La Calderona', 'Casa'] : ['Gimnasio', 'Casa'];
     installStoragePatch();
     installIdbPatch();
+    installIdbTracking();
     installFetchPatch();
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startSync);
     else setTimeout(startSync, 0);
@@ -594,6 +911,7 @@
     injectUi();
     setStatus('syncing', 'Comprobando datos…');
     await refreshFromCloud(true);
+    syncFiles().catch(() => { });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') { cancelTimer(); pushNow().catch(() => { }); }
       else refreshFromCloud(false);
@@ -629,6 +947,7 @@
         }
       }
       setStatus('ok', 'Sincronizado');
+      if (!atStart) syncFiles().catch(() => { });
     } catch (e) {
       console.warn('MH2 refresh', e);
       if (status.state !== 'offline' && status.state !== 'error') setStatus('offline', 'Sin conexión: se guardará al recuperarla');
@@ -645,7 +964,7 @@
       const del = [];
       for (let i = 0; i < LS.length; i++) { const k = RAW.key.call(LS, i); if (k && k.startsWith(ctx.ns)) del.push(k); }
       del.forEach(rdel);
-      rdel(metaKey());
+      rdel(metaKey()); rdel('mh2:fmeta:' + ctx.uid); rdel('mh2:fqueue:' + ctx.uid);
     }
     rdel(SESSION_KEY);
     location.replace(absUrl(CFG.loginPage) + '?out=1');
@@ -703,6 +1022,7 @@
         <div class="mh2-acc-row"><span>Cuenta</span><b>${escHtml(ctx.email)}</b></div>
         <div class="mh2-acc-row"><span>Estado</span><b><i class="mh2-dot" id="mh2Dot"></i><span id="mh2State">—</span></b></div>
         <div class="mh2-acc-row"><span>Última sincronización</span><b id="mh2Last">—</b></div>
+        <div class="mh2-acc-row"><span>Fotos y documentos</span><b id="mh2Files">—</b></div>
         <div class="mh2-acc-row"><span>Consultas de IA hoy</span><b id="mh2Ai">—</b></div>
         <div class="mh2-acc-actions">
           <button type="button" class="primary-small" id="mh2SyncNow">Sincronizar ahora</button>
@@ -715,7 +1035,7 @@
           <button type="button" class="primary-small" id="mh2PassSave">Guardar contraseña</button>
           <div class="mh2-pass-msg" id="mh2PassMsg"></div>
         </div>
-        <div class="mh2-acc-note">Tus datos se guardan solos en tu cuenta y aparecen en cualquier dispositivo donde entres. Las fotos de progreso, tensión y documentos de medicación, por ahora, se quedan solo en el dispositivo donde las hiciste.</div>
+        <div class="mh2-acc-note">Tus datos, fotos y documentos se guardan solos en tu cuenta y aparecen en cualquier dispositivo donde entres. Las fotos se guardan en la nube algo reducidas para ocupar menos.</div>
       </div>`;
     if (old && old.parentNode) old.parentNode.insertBefore(panel, old);
     else if (btn && btn.parentNode) btn.parentNode.parentNode.insertBefore(panel, btn.parentNode.nextSibling);
@@ -725,7 +1045,7 @@
 
     const loadAi = () => aiUsage().then(x => { const el = document.getElementById('mh2Ai'); if (el) el.textContent = x.used + ' de ' + x.limit; }).catch(() => { });
     panel.addEventListener('toggle', () => { if (panel.open) { render(); loadAi(); } });
-    panel.querySelector('#mh2SyncNow').addEventListener('click', async () => { lastCheck = 0; await refreshFromCloud(false); render(); loadAi(); });
+    panel.querySelector('#mh2SyncNow').addEventListener('click', async () => { lastCheck = 0; await refreshFromCloud(false); try { await syncFiles(); } catch (e) { } render(); loadAi(); });
     const passBox = panel.querySelector('#mh2PassBox'), passMsg = panel.querySelector('#mh2PassMsg');
     panel.querySelector('#mh2PassToggle').addEventListener('click', () => { passBox.hidden = !passBox.hidden; passMsg.textContent = ''; });
     panel.querySelector('#mh2PassSave').addEventListener('click', async () => {
@@ -748,6 +1068,8 @@
       if (dot) dot.className = 'mh2-dot ' + status.state;
       if (st) st.textContent = status.msg || '—';
       if (last) last.textContent = timeAgo(meta && meta.lastSyncAt);
+      const fl = document.getElementById('mh2Files');
+      if (fl) fl.textContent = filesState.state === 'error' ? 'Error: ' + filesState.msg.slice(0, 60) : (fqueue.length ? 'Subiendo ' + fqueue.length + '…' : (filesState.state === 'ok' ? 'Al día' : '—'));
       if (summary) summary.textContent = (status.state === 'ok' ? '✓ ' : '') + (status.msg || ctx.email);
     }
     listeners.add(render);
@@ -760,6 +1082,7 @@
     prepareDevice, finishWithCloud, finishWithLocal, hasLegacyData, claimLegacy, downloadSnapshot,
     computeCtx: s => (ctx = computeCtx(s)), setCtxFromSession: () => { const s = readSession(); if (s) ctx = computeCtx(s); return ctx; },
     pushNow, pull: () => pull(), logout, status: () => status, absUrl,
-    _dbg: () => ({ pushing: !!pushing, pushTimer: !!pushTimer, pushAgain, lastCheck })
+    _dbg: () => ({ pushing: !!pushing, pushTimer: !!pushTimer, pushAgain, lastCheck }),
+    syncFiles: () => syncFiles(), filesState: () => Object.assign({ queue: fqueue.length }, filesState)
   };
 })();
