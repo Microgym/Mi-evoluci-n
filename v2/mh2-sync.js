@@ -685,7 +685,10 @@
       .mh2-acc-row{display:flex;justify-content:space-between;gap:12px;font-size:14px}
       .mh2-acc-row span{opacity:.7}
       .mh2-acc-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
-      .mh2-acc-note{font-size:12.5px;opacity:.7;line-height:1.4}`;
+      .mh2-acc-note{font-size:12.5px;opacity:.7;line-height:1.4}
+      .mh2-pass{display:grid;gap:8px;padding:10px;border:1px solid rgba(127,127,127,.25);border-radius:12px}
+      .mh2-pass input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid rgba(127,127,127,.35);font-size:16px}
+      .mh2-pass-msg{font-size:13px}`;
     document.head.appendChild(style);
 
     const old = document.getElementById('syncConfig');
@@ -703,7 +706,14 @@
         <div class="mh2-acc-row"><span>Consultas de IA hoy</span><b id="mh2Ai">—</b></div>
         <div class="mh2-acc-actions">
           <button type="button" class="primary-small" id="mh2SyncNow">Sincronizar ahora</button>
+          <button type="button" class="set-add" id="mh2PassToggle">Cambiar contraseña</button>
           <button type="button" class="set-add" id="mh2Logout">Cerrar sesión</button>
+        </div>
+        <div class="mh2-pass" id="mh2PassBox" hidden>
+          <input type="password" id="mh2P1" placeholder="Contraseña nueva (mínimo 8 caracteres)" autocomplete="new-password">
+          <input type="password" id="mh2P2" placeholder="Repite la contraseña nueva" autocomplete="new-password">
+          <button type="button" class="primary-small" id="mh2PassSave">Guardar contraseña</button>
+          <div class="mh2-pass-msg" id="mh2PassMsg"></div>
         </div>
         <div class="mh2-acc-note">Tus datos se guardan solos en tu cuenta y aparecen en cualquier dispositivo donde entres. Las fotos de progreso, tensión y documentos de medicación, por ahora, se quedan solo en el dispositivo donde las hiciste.</div>
       </div>`;
@@ -716,6 +726,21 @@
     const loadAi = () => aiUsage().then(x => { const el = document.getElementById('mh2Ai'); if (el) el.textContent = x.used + ' de ' + x.limit; }).catch(() => { });
     panel.addEventListener('toggle', () => { if (panel.open) { render(); loadAi(); } });
     panel.querySelector('#mh2SyncNow').addEventListener('click', async () => { lastCheck = 0; await refreshFromCloud(false); render(); loadAi(); });
+    const passBox = panel.querySelector('#mh2PassBox'), passMsg = panel.querySelector('#mh2PassMsg');
+    panel.querySelector('#mh2PassToggle').addEventListener('click', () => { passBox.hidden = !passBox.hidden; passMsg.textContent = ''; });
+    panel.querySelector('#mh2PassSave').addEventListener('click', async () => {
+      const a = panel.querySelector('#mh2P1').value, b = panel.querySelector('#mh2P2').value;
+      passMsg.style.color = '#b91c1c';
+      if (a.length < 8) { passMsg.textContent = 'Usa al menos 8 caracteres.'; return; }
+      if (a !== b) { passMsg.textContent = 'Las dos contraseñas no coinciden.'; return; }
+      const btn = panel.querySelector('#mh2PassSave'); btn.disabled = true; passMsg.textContent = 'Guardando…'; passMsg.style.color = '';
+      try {
+        await setPassword(a);
+        panel.querySelector('#mh2P1').value = ''; panel.querySelector('#mh2P2').value = '';
+        passMsg.style.color = '#15803d'; passMsg.textContent = 'Contraseña cambiada. Úsala la próxima vez que entres.';
+      } catch (e) { passMsg.style.color = '#b91c1c'; passMsg.textContent = e.message; }
+      finally { btn.disabled = false; }
+    });
     panel.querySelector('#mh2Logout').addEventListener('click', () => { if (confirm('¿Cerrar sesión en este dispositivo?')) logout(); });
 
     function render() {
