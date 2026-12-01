@@ -314,8 +314,7 @@
     const del = [];
     for (let i = 0; i < LS.length; i++) {
       const k = RAW.key.call(LS, i); if (!k) continue;
-      const base = k.replace(/^u:[^:]+:/, '');
-      if (base === 'mi-evolucion-sync-prev-local-backup-v1' || /^mh\d+_golf_search_/.test(base) || /^mh23-beta/.test(base) || k.startsWith('mh2:conflicts:')) del.push(k);
+      if (isLeftover(k)) del.push(k);
     }
     del.forEach(rdel);
     return del.length;
@@ -982,14 +981,23 @@
 
   /* ---------------- espacio usado en este navegador ---------------- */
   // Safari admite en la práctica unos 2,5 millones de caracteres por web (cuenta 2 bytes por carácter).
-  const STORAGE_LIMIT = 2500000;
+  // Chrome y similares admiten unos 5 millones.
+  const UA = navigator.userAgent || '';
+  const IS_WEBKIT_SAFARI = /iPhone|iPad|iPod/.test(UA) || (/AppleWebKit/.test(UA) && /Safari/.test(UA) && !/Chrome|Chromium|CriOS|Edg|OPR|Android/.test(UA));
+  const STORAGE_LIMIT = IS_WEBKIT_SAFARI ? 2500000 : 5000000;
+  const isLeftover = k => { const b = k.replace(/^u:[^:]+:/, ''); return b === 'mi-evolucion-sync-prev-local-backup-v1' || /^mh\d+_golf_search_/.test(b) || /^mh23-beta/.test(b) || k.startsWith('mh2:conflicts:'); };
   function storageUsage() {
-    let used = 0;
-    for (let i = 0; i < LS.length; i++) { const k = RAW.key.call(LS, i); if (k == null) continue; const v = RAW.get.call(LS, k); used += k.length + (v ? v.length : 0); }
-    return { used, pct: Math.round(used / STORAGE_LIMIT * 100) };
+    let used = 0, leftovers = 0;
+    for (let i = 0; i < LS.length; i++) {
+      const k = RAW.key.call(LS, i); if (k == null) continue;
+      const v = RAW.get.call(LS, k), n = k.length + (v ? v.length : 0);
+      used += n; if (isLeftover(k)) leftovers += n;
+    }
+    return { used, leftovers, pct: Math.round(used / STORAGE_LIMIT * 100) };
   }
   function checkStorageWarning() {
-    const u = storageUsage();
+    let u = storageUsage();
+    if (u.pct >= 70 && u.leftovers > 0) { freeSpace(); u = storageUsage(); }   // restos de versiones antiguas: se borran solos
     if (u.pct < 85) return;
     const day = new Date().toISOString().slice(0, 10);
     if (rget('mh2:storageWarned') === day) return;
@@ -1043,6 +1051,7 @@
         <div class="mh2-acc-row"><span>Fotos y documentos</span><b id="mh2Files">—</b></div>
         <div class="mh2-acc-row"><span>Consultas de IA hoy</span><b id="mh2Ai">—</b></div>
         <div class="mh2-acc-row"><span>Espacio usado en este dispositivo</span><b id="mh2Space">—</b></div>
+        <div class="mh2-acc-row" id="mh2LeftRow" hidden><span>Restos de versiones antiguas</span><b><span id="mh2Left">—</span> <button type="button" class="set-add" id="mh2Free" style="margin-left:6px;padding:4px 10px">Liberar</button></b></div>
         <div class="mh2-acc-actions">
           <button type="button" class="primary-small" id="mh2SyncNow">Sincronizar ahora</button>
           <button type="button" class="set-add" id="mh2PassToggle">Cambiar contraseña</button>
@@ -1080,6 +1089,11 @@
       } catch (e) { passMsg.style.color = '#b91c1c'; passMsg.textContent = e.message; }
       finally { btn.disabled = false; }
     });
+    panel.querySelector('#mh2Free').addEventListener('click', () => {
+      if (!confirm('Se borrarán de este dispositivo las copias que dejaron las versiones antiguas de la app (betas y sincronización anterior). Tus datos y tu cuenta no se tocan.\n\n¿Continuar?')) return;
+      const before = storageUsage().used; freeSpace(); render();
+      alert('Liberados ' + ((before - storageUsage().used) / 1e6).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' MB.');
+    });
     panel.querySelector('#mh2Logout').addEventListener('click', () => { if (confirm('¿Cerrar sesión en este dispositivo?')) logout(); });
 
     function render() {
@@ -1090,6 +1104,8 @@
       const sp = document.getElementById('mh2Space');
       const u = storageUsage();
       if (sp) { sp.textContent = (u.used < 1e6 ? Math.max(1, Math.round(u.used / 1000)) + ' KB' : (u.used / 1e6).toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' MB') + ' · ' + u.pct + ' %'; sp.style.color = u.pct >= 85 ? '#b91c1c' : u.pct >= 70 ? '#b45309' : ''; }
+      const lr = document.getElementById('mh2LeftRow'), lv = document.getElementById('mh2Left');
+      if (lr) { lr.hidden = u.leftovers < 1000; if (lv) lv.textContent = (u.leftovers / 1e6).toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' MB'; }
       const fl = document.getElementById('mh2Files');
       if (fl) fl.textContent = filesState.state === 'error' ? 'Error: ' + filesState.msg.slice(0, 60) : (fqueue.length ? 'Subiendo ' + fqueue.length + '…' : (filesState.state === 'ok' ? 'Al día' : '—'));
       if (summary) summary.textContent = u.pct >= 70 ? '⚠ Espacio al ' + u.pct + ' %' : (status.state === 'ok' ? '✓ ' : '') + (status.msg || ctx.email);
