@@ -33,6 +33,7 @@
   const NOSYNC_RE = /^(mi-evolucion-sync-|mi-evolucion-ai-|mh\d+_golf_search_|mh40-full-backup)/;
   const SPLIT_MIN_KEYS = 40;
   const TOMBSTONE = { $mh2del: 1 };
+  const NULLMARK = { $mh2null: 1 };      // Supabase no admite null en la columna data
   const PUSH_DELAY = 2500;
 
   let ctx = null;          // {uid, email, ns, owner}
@@ -56,6 +57,8 @@
   }
   const isPlainObj = v => v && typeof v === 'object' && !Array.isArray(v);
   const isTomb = d => isPlainObj(d) && d.$mh2del === 1 && Object.keys(d).length === 1;
+  const isNullMark = d => isPlainObj(d) && d.$mh2null === 1 && Object.keys(d).length === 1;
+  const decode = d => (d === null || isNullMark(d)) ? null : d;
   const enc = encodeURIComponent;
   const sid = (store, section) => store + '\n' + section;
   function deviceId() {
@@ -256,11 +259,11 @@
       if (isPlainObj(val) && Object.keys(val).length >= SPLIT_MIN_KEYS) {
         for (const [sk, sv] of Object.entries(val)) {
           const j = JSON.stringify(sv); if (j === undefined) continue;
-          m.set('.' + enc(f) + '/' + enc(sk), { data: sv, json: j });
+          m.set('.' + enc(f) + '/' + enc(sk), { data: j === 'null' ? NULLMARK : sv, json: j });
         }
       } else {
         const j = JSON.stringify(val); if (j === undefined) continue;
-        m.set('.' + enc(f), { data: val, json: j });
+        m.set('.' + enc(f), { data: j === 'null' ? NULLMARK : val, json: j });
       }
     }
     return m;
@@ -355,9 +358,10 @@
           else if (isPlainObj(obj[ps.f])) delete obj[ps.f][ps.sk];
           meta.s[id] = { v: r.version, del: true };
         } else {
-          if (ps.sk === undefined) obj[ps.f] = r.data;
-          else { if (!isPlainObj(obj[ps.f])) obj[ps.f] = {}; obj[ps.f][ps.sk] = r.data; }
-          meta.s[id] = { v: r.version, h: hash(JSON.stringify(r.data)) };
+          const val = decode(r.data);
+          if (ps.sk === undefined) obj[ps.f] = val;
+          else { if (!isPlainObj(obj[ps.f])) obj[ps.f] = {}; obj[ps.f][ps.sk] = val; }
+          meta.s[id] = { v: r.version, h: hash(JSON.stringify(val)) };
         }
         objChanged = true; applied++;
       }
