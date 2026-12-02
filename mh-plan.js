@@ -964,7 +964,8 @@
       .mhp-table td{padding:6px 4px;border-bottom:1px solid #f0f3f2;vertical-align:top}
       .mhp-table td:not(:first-child){font-weight:700;width:30%}
       .mhp-table td{overflow-wrap:anywhere}
-      .mhp-page,.mhp-box{min-width:0;max-width:100%;box-sizing:border-box}
+      .mhp-box{min-width:0;max-width:100%;box-sizing:border-box}
+      .mhp-page{min-width:0;box-sizing:border-box;width:100%}
       .mhp-calc{background:#f3faf7;border-color:#c9e4da}
       .mhp-calc-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
       .mhp-calc-grid label{display:flex;flex-direction:column;font-size:12px;font-weight:600;gap:3px;min-width:0}
