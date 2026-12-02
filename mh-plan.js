@@ -143,7 +143,7 @@
   const SECTIONS = [
     ['carne', '🥩 Carne'], ['pescado', '🐟 Pescado y marisco'], ['fruta_verdura', '🥦 Fruta y verdura'],
     ['lacteos', '🥚 Lácteos y huevos'], ['pan', '🍞 Pan'], ['despensa', '🥫 Despensa y conservas'],
-    ['congelados', '❄️ Congelados'], ['otros', '🛒 Otros'], ['basicos', '🧂 Revisa si te queda']
+    ['congelados', '❄️ Congelados'], ['otros', '🛒 Otros'], ['basicos', '🧂 Revisa si te queda'], ['extra', '➕ Comprado fuera de la lista']
   ];
   const OPT_SLOTS = [['desayuno', 'Desayuno'], ['almuerzo', 'Media mañana'], ['merienda', 'Merienda']];
   const isoAdd = (iso, n) => new Date(Date.parse(iso + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
@@ -249,6 +249,28 @@
         }
         if (ev.target.closest('[data-reset]')) { const all = loadShop(); const w = all[shopState.monday] || {}; w.counts = proposeCounts(plan); all[shopState.monday] = w; saveShop(all); renderShop(); return; }
         if (ev.target.closest('[data-share]')) { shareShop(); return; }
+        const fl = ev.target.closest('[data-filter]'); if (fl) { shopState.filter = fl.dataset.filter; renderShop(); return; }
+        const ed = ev.target.closest('[data-edit]');
+        if (ed) {
+          const key = ed.dataset.edit, it = currentShop().items.find(i => i.key === key); if (!it) return;
+          const all = loadShop(), w = all[shopState.monday] || {}; w.real = w.real || {};
+          const v = prompt('¿Cuánto has comprado de «' + it.n + '»?\nEn la lista: ' + fmtQty(it) + '\n(Escribe por ejemplo «750 g» o «2 bandejas». Déjalo vacío para quitar la anotación.)', w.real[key] || '');
+          if (v === null) return;
+          if (v.trim()) w.real[key] = v.trim().slice(0, 40); else delete w.real[key];
+          all[shopState.monday] = w; saveShop(all); renderShop(); return;
+        }
+        if (ev.target.closest('[data-addx]')) {
+          const n = prompt('¿Qué has comprado que no estaba en la lista?'); if (!n || !n.trim()) return;
+          const q = prompt('Cantidad (opcional, por ejemplo «1 kg» o «2 paquetes»):', '') || '';
+          const all = loadShop(), w = all[shopState.monday] || {};
+          w.extras = w.extras || []; w.extras.push({ id: Date.now().toString(36), n: n.trim().slice(0, 60), q: q.trim().slice(0, 40) });
+          all[shopState.monday] = w; saveShop(all); renderShop(); return;
+        }
+        const dx = ev.target.closest('[data-delx]');
+        if (dx) {
+          const all = loadShop(), w = all[shopState.monday] || {}, id = dx.dataset.delx.slice(6);
+          w.extras = (w.extras || []).filter(x => x.id !== id); all[shopState.monday] = w; saveShop(all); renderShop(); return;
+        }
         const pdf = ev.target.closest('[data-pdf]'); if (pdf) { printShop(pdf.dataset.pdf || shopState.monday); return; }
         if (ev.target.closest('[data-history]')) { shopState.view = 'history'; renderShop(); return; }
         const open = ev.target.closest('[data-open]'); if (open) { shopState.monday = open.dataset.open; shopState.view = 'list'; renderShop(); return; }
@@ -257,8 +279,9 @@
         const cb = ev.target.closest('input[data-item]'); if (!cb) return;
         const all = loadShop(), w = all[shopState.monday] || {}; const set = new Set(w.checked || []);
         cb.checked ? set.add(cb.dataset.item) : set.delete(cb.dataset.item); w.checked = [...set];
+        if (!cb.checked && w.real) delete w.real[cb.dataset.item];
         all[shopState.monday] = w; saveShop(all);
-        cb.closest('.mhp-shop-item').classList.toggle('is-checked', cb.checked);
+        renderShop();
       });
       document.body.appendChild(ov);
     }
@@ -274,8 +297,15 @@
     if (isPast(mon) && w.snap) items = unsnap(w.snap);
     else if (plan && planHasIng(plan)) items = buildList(plan, mon, counts);
     else items = unsnap(w.snap);
-    return { plan, counts, checked: new Set(w.checked || []), items, past: isPast(mon) };
+    for (const x of w.extras || []) items.push({ key: 'extra|' + x.id, n: x.n, txt: x.q || '', s: 'extra', extra: true });
+    return { plan, counts, checked: new Set(w.checked || []), real: w.real || {}, items, past: isPast(mon) };
   }
+  const isExtraKey = k => String(k).startsWith('extra|');
+  function weekStats(w) {
+    const total = (w.snap || []).length, checked = (w.checked || []).filter(k => !isExtraKey(k));
+    return { total, bought: checked.length, extras: (w.extras || []).length };
+  }
+  const qtyText = i => i.extra ? (i.txt || '') : fmtQty(i);
   function currentShop() { return weekData(shopState.monday); }
   function storeSnap(mon, items) {
     if (isPast(mon) || !items.length) return;
@@ -291,9 +321,9 @@
       <button type="button" class="set-add mhp-shop-back" data-week="${thisMon}">← Volver a la lista de esta semana</button>`;
     if (!weeks.length) h += `<p class="mhp-shop-empty">Aún no hay listas guardadas. Cada lista que abras se guarda aquí durante 12 semanas.</p>`;
     weeks.forEach(mon => {
-      const w = all[mon], total = (w.snap || []).length, done = (w.checked || []).length;
+      const w = all[mon], st = weekStats(w), total = st.total, done = st.bought;
       const tag = mon === thisMon ? ' · esta semana' : (mon > thisMon ? ' · próxima' : '');
-      h += `<div class="mhp-hist-row"><div><b>Semana del ${fmtDate(mon)} al ${fmtDate(isoAdd(mon, 6))}</b>${tag}<div class="mhp-note">${total ? done + ' de ' + total + ' productos tachados' : 'Sin productos guardados'}</div></div>
+      h += `<div class="mhp-hist-row"><div><b>Semana del ${fmtDate(mon)} al ${fmtDate(isoAdd(mon, 6))}</b>${tag}<div class="mhp-note">${total ? done + ' de ' + total + ' comprados' : 'Sin productos guardados'}${st.extras ? ' · ' + st.extras + ' fuera de la lista' : ''}</div></div>
         <div class="mhp-hist-btns"><button type="button" class="set-add" data-open="${mon}">Ver</button><button type="button" class="set-add" data-pdf="${mon}">PDF</button></div></div>`;
     });
     h += `</div>`;
@@ -303,7 +333,7 @@
     const ov = document.getElementById('mhpShop'); if (!ov) return;
     const thisMon = mondayOf(todayIso()), nextMon = isoAdd(thisMon, 7), m = shopState.monday;
     if (shopState.view === 'history') return renderHistory(ov, thisMon);
-    const { plan, counts, checked, items, past } = currentShop();
+    const { plan, counts, checked, real, items, past } = currentShop();
     if (!past) storeSnap(m, items);
     const wkLabel = mon => 'semana ' + dayInfo(plan, mon).week + ' · ' + fmtDate(mon) + '–' + fmtDate(isoAdd(mon, 6));
     let h = `<div class="mhp-shop-panel" role="dialog" aria-label="Lista de la compra">
@@ -316,7 +346,7 @@
     if (past) {
       h += `<p class="mhp-shop-pastnote">Lista guardada de la semana del <b>${fmtDate(m)} al ${fmtDate(isoAdd(m, 6))}</b>.</p>`;
       if (!items.length) h += `<p class="mhp-shop-empty">No hay productos guardados de esa semana.</p>`;
-      h += sectionsHtml(items, checked) + `<div class="mhp-shop-actions"><button type="button" class="primary-small" data-pdf>Descargar PDF</button><button type="button" class="set-add" data-share>Compartir lista</button></div></div>`;
+      h += sectionsHtml(items, checked, real) + `<div class="mhp-shop-actions"><button type="button" class="primary-small" data-pdf>Descargar PDF</button><button type="button" class="set-add" data-share>Compartir lista</button></div></div>`;
       ov.innerHTML = h; return;
     }
     if (!planHasIng(plan)) {
@@ -336,7 +366,7 @@
     if (plan.preEntreno) h += `<div class="mhp-shop-slot"><div class="mhp-label">Antes de entrenar</div><div class="mhp-shop-opt"><span>${esc(plan.preEntreno.texto)} <span class="mhp-note">· días de entreno</span></span>${step('pre|pre', counts.pre || 0)}</div></div>`;
     h += `<button type="button" class="set-add" data-reset>Volver a la propuesta</button></details>`;
     if (fuera.length) h += `<p class="mhp-note">No se cuenta la comida del ${fuera.join(' ni la del ')}: es «comida fuera».</p>`;
-    h += sectionsHtml(items, checked);
+    h += sectionsHtml(items, checked, real);
     h += `<p class="mhp-foot">Cantidades en crudo para una persona, sumadas de los platos de la semana y redondeadas.</p>
       <div class="mhp-shop-actions"><button type="button" class="primary-small" data-pdf>Descargar PDF</button><button type="button" class="set-add" data-share>Compartir lista</button></div></div>`;
     const keepOpen = ov.querySelector('details.mhp-shop-opts') && ov.querySelector('details.mhp-shop-opts').open;
@@ -345,24 +375,49 @@
     if (keepOpen) ov.querySelector('details.mhp-shop-opts').open = true;
     ov.querySelector('.mhp-shop-panel').scrollTop = sc;
   }
-  function sectionsHtml(items, checked) {
-    let h = '';
+  function sectionsHtml(items, checked, real) {
+    real = real || {};
+    const f = shopState.filter || 'all';
+    const planned = items.filter(i => !i.extra && i.s !== 'basicos');
+    const nb = planned.filter(i => checked.has(i.key)).length, ne = items.filter(i => i.extra).length;
+    const tab = (k, t) => `<button type="button" data-filter="${k}" class="${f === k ? 'is-on' : ''}">${t}</button>`;
+    let h = `<div class="mhp-shop-filter">${tab('all', 'Toda la lista')}${tab('bought', 'Comprado (' + (nb + ne) + ')')}${tab('pending', 'Pendiente (' + (planned.length - nb) + ')')}</div>`;
+    h += `<p class="mhp-note mhp-shop-help">Marca lo que compras. Si compras otra cantidad, pulsa ✎ para anotarla.</p>`;
+    let shown = 0;
     for (const [sec, label] of SECTIONS) {
-      const l = items.filter(i => i.s === sec).sort((a, b) => a.n.localeCompare(b.n, 'es')); if (!l.length) continue;
+      let l = items.filter(i => i.s === sec).sort((a, b) => a.n.localeCompare(b.n, 'es'));
+      if (f === 'bought') l = l.filter(i => checked.has(i.key) || i.extra);
+      if (f === 'pending') l = l.filter(i => !checked.has(i.key) && !i.extra);
+      if (!l.length) continue;
       h += `<div class="mhp-shop-sec"><h4>${label}</h4>`;
-      l.forEach(i => { const on = checked.has(i.key); h += `<label class="mhp-shop-item${on ? ' is-checked' : ''}"><input type="checkbox" data-item="${esc(i.key)}"${on ? ' checked' : ''}><span class="mhp-shop-name">${esc(i.n)}</span><span class="mhp-shop-q">${esc(fmtQty(i))}</span></label>`; });
+      l.forEach(i => {
+        shown++;
+        const on = checked.has(i.key) || i.extra, r = real[i.key];
+        const qty = i.extra ? `<span class="mhp-shop-q">${esc(i.txt || '')}</span>`
+          : `<span class="mhp-shop-q">${r ? `<s>${esc(fmtQty(i))}</s> ${esc(r)}` : esc(fmtQty(i))}</span>`;
+        const btn = i.extra ? `<button type="button" class="mhp-shop-mini" data-delx="${esc(i.key)}" aria-label="Quitar">✕</button>`
+          : (on ? `<button type="button" class="mhp-shop-mini" data-edit="${esc(i.key)}" aria-label="Cantidad comprada">✎</button>` : `<span class="mhp-shop-mini-sp"></span>`);
+        h += `<div class="mhp-shop-item${on ? ' is-checked' : ''}${f === 'bought' ? ' no-strike' : ''}"><label><input type="checkbox" data-item="${esc(i.key)}"${on ? ' checked' : ''}${i.extra ? ' disabled' : ''}><span class="mhp-shop-name">${esc(i.n)}${r ? '<small>cantidad comprada</small>' : ''}</span></label>${qty}${btn}</div>`;
+      });
       h += `</div>`;
     }
+    if (!shown) h += `<p class="mhp-shop-empty">${f === 'bought' ? 'Todavía no has marcado nada como comprado.' : f === 'pending' ? '¡Ya lo tienes todo!' : 'La lista está vacía.'}</p>`;
+    h += `<button type="button" class="set-add mhp-shop-addx" data-addx>➕ Añadir algo que no estaba en la lista</button>`;
     return h;
   }
   function printShop(mon) {
     const win = window.open('', '_blank');
     if (!win) { alert('El navegador ha bloqueado la ventana del PDF. Permite las ventanas emergentes para esta página y vuelve a intentarlo.'); return; }
-    const { plan, checked, items } = weekData(mon);
+    const { plan, checked, real, items } = weekData(mon);
     let body = '';
+    const planned = items.filter(i => !i.extra && i.s !== 'basicos'), nb = planned.filter(i => checked.has(i.key)).length;
     for (const [sec, label] of SECTIONS) {
       const l = items.filter(i => i.s === sec).sort((a, b) => a.n.localeCompare(b.n, 'es')); if (!l.length) continue;
-      body += `<h2>${esc(label.replace(/^\S+\s/, ''))}</h2><table>` + l.map(i => `<tr class="${checked.has(i.key) ? 'done' : ''}"><td class="box">${checked.has(i.key) ? '☑' : '☐'}</td><td>${esc(i.n)}</td><td class="q">${esc(fmtQty(i))}</td></tr>`).join('') + `</table>`;
+      body += `<h2>${esc(label.replace(/^\S+\s/, ''))}</h2><table><tr class="hd"><th></th><th>Producto</th><th class="q">En la lista</th><th class="q">Comprado</th></tr>` + l.map(i => {
+        const on = checked.has(i.key) || i.extra;
+        const bought = i.extra ? (i.txt || '✓') : (on ? (real[i.key] || '✓') : '');
+        return `<tr class="${on ? 'done' : ''}"><td class="box">${on ? '☑' : '☐'}</td><td>${esc(i.n)}</td><td class="q plan">${i.extra ? '—' : esc(fmtQty(i))}</td><td class="q">${esc(bought)}</td></tr>`;
+      }).join('') + `</table>`;
     }
     const title = 'Lista de la compra · semana del ' + fmtDate(mon) + ' al ' + fmtDate(isoAdd(mon, 6));
     win.document.open();
@@ -372,11 +427,11 @@
       .banner b{font-size:20px;color:#0f5f57}h1{font-size:17px;margin:10px 0 2px}.sub{color:#5b6f6b;font-size:12px;margin-bottom:8px}
       h2{font-size:14px;margin:16px 0 4px;color:#0f5f57;border-bottom:1px solid #d6e6e0;padding-bottom:3px;break-after:avoid}
       table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px solid #eef3f1}td.box{width:22px;font-size:16px}td.q{text-align:right;font-weight:700;white-space:nowrap}
-      tr.done td:not(.box){text-decoration:line-through;color:#98a8a4}
+      th{font-size:11px;color:#7a8b87;font-weight:600;text-align:left;padding:2px 4px}th.q{text-align:right}td.plan{font-weight:400;color:#5b6f6b}
       .actions{margin:18px 0;text-align:center}.actions button{padding:12px 22px;border:0;border-radius:10px;background:#0f5f57;color:#fff;font-weight:700;font-size:15px;margin:4px}
       .foot{color:#7a8b87;font-size:11px;margin-top:14px}@media print{.actions{display:none}body{margin:12mm}}</style></head>
       <body><div class="banner"><b>MicroHealth</b><span>${esc(plan ? plan.nombre || '' : '')}</span></div>
-      <h1>${esc(title)}</h1><div class="sub">Cantidades en crudo para una persona.</div>
+      <h1>${esc(title)}</h1><div class="sub">Cantidades en crudo para una persona · Comprado: ${nb} de ${planned.length}${items.some(i => i.extra) ? ' · ' + items.filter(i => i.extra).length + ' fuera de la lista' : ''}</div>
       <div class="actions"><button onclick="window.print()">Imprimir / Guardar como PDF</button><button onclick="window.close()">Cerrar</button></div>
       ${body || '<p>No hay productos en esta lista.</p>'}
       <p class="foot">Generado el ${esc(new Date().toLocaleDateString('es-ES'))} con MicroHealth.</p></body></html>`);
@@ -510,6 +565,17 @@
       .mhp-shop-item.is-checked .mhp-shop-name,.mhp-shop-item.is-checked .mhp-shop-q{text-decoration:line-through;opacity:.45}
       .mhp-shop-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
       .mhp-shop-hist{width:100%;margin:0 0 10px;padding:8px}
+      .mhp-shop-filter{display:flex;gap:6px;margin:10px 0 4px;flex-wrap:wrap}
+      .mhp-shop-filter button{border:1px solid #c9e4da;background:#fff;border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer;color:inherit}
+      .mhp-shop-filter button.is-on{background:#0f5f57;border-color:#0f5f57;color:#fff;font-weight:700}
+      .mhp-shop-help{margin:2px 0 4px}
+      .mhp-shop-item label{display:flex;align-items:center;gap:10px;flex:1;cursor:pointer;min-width:0}
+      .mhp-shop-name small{display:block;font-size:11px;opacity:.6;font-weight:400}
+      .mhp-shop-q s{opacity:.5;font-weight:400;margin-right:4px}
+      .mhp-shop-mini{flex:0 0 auto;width:30px;height:30px;border-radius:8px;border:1px solid #c9e4da;background:#f3faf7;cursor:pointer;color:inherit;font-size:14px}
+      .mhp-shop-mini-sp{flex:0 0 30px}
+      .mhp-shop-item.no-strike .mhp-shop-name,.mhp-shop-item.no-strike .mhp-shop-q{text-decoration:none;opacity:1}
+      .mhp-shop-addx{width:100%;margin-top:12px;padding:9px}
       .mhp-shop-back{margin:10px 0}
       .mhp-shop-pastnote{font-size:13px;background:#fff7e6;border:1px solid #f1dcae;border-radius:10px;padding:8px 10px}
       .mhp-hist-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 2px;border-bottom:1px solid #eef2f1;font-size:14px}
