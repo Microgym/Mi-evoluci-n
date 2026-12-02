@@ -717,7 +717,9 @@
         <label class="set-add mhp-import">Importar archivo .json<input type="file" id="mhPlanFile" accept=".json,application/json" hidden></label>
         ${plan ? '<button type="button" class="set-add" id="mhPlanRemove">Quitar plan</button>' : ''}
       </div>
-      <p id="mhPlanPdfStatus" class="mhp-note"></p>
+      <p id="mhPlanPdfStatus" class="mhp-status"></p>
+      <div id="mhPlanReview"></div>
+      <p class="mhp-note">Al importar el PDF, la IA lee el menú y las guías: cuenta como dos consultas de IA.</p>
       ${plan && !g ? '<p class="mhp-note">Las guías (comer fuera, súper, intercambios, recetas y pautas) se leen del mismo PDF con «Leer guías del PDF».</p>' : ''}`;
   }
   const aiBase = () => window.MHPLAN_AI_URL || (typeof getAiBackendUrl === 'function' ? getAiBackendUrl() : 'https://mi-evolucion-foof-ai.miguel-ferrer.workers.dev');
@@ -747,55 +749,70 @@
     if (f2) f2.addEventListener('change', async ev => {
       const f = ev.target.files && ev.target.files[0]; ev.target.value = '';
       if (!f) return;
-      if (f.size > 10 * 1024 * 1024) { alert('El PDF es demasiado grande (máximo 10 MB).'); return; }
-      if (!confirm('El PDF se enviará a la IA de MicroHealth para leer el menú y las guías (comer fuera, intercambios, recetas…). Cuenta como dos consultas de IA.\n\n¿Continuar?')) return;
+      if (f.size > 10 * 1024 * 1024) { say('El PDF es demasiado grande (máximo 10 MB).'); return; }
+      const box = root.querySelector('#mhPlanReview'); if (box) box.innerHTML = '';
       try {
-        say('Leyendo el plan con la IA… puede tardar uno o dos minutos.');
+        say('⏳ Leyendo el plan con la IA… puede tardar uno o dos minutos. No cierres la app.');
         const dataUrl = await readDataUrl(f);
         const [outPlan, outGuide] = await Promise.all([aiPost('/parse-nutrition-plan', dataUrl), aiPost('/parse-nutrition-guide', dataUrl).catch(() => null)]);
         if (!outPlan.plan) throw new Error('La IA no devolvió el plan.');
-        const plan = outPlan.plan, n = plan.ciclo.length;
+        const plan = outPlan.plan;
         if (outGuide && outGuide.guia) plan.guia = outGuide.guia;
-        let w = 1;
-        if (n > 1) {
-          const a = prompt('Este plan tiene un ciclo de ' + n + ' semanas.\n¿Qué semana del ciclo estás haciendo ESTA semana? (1 a ' + n + ')', '1');
-          if (a === null) { say('Importación cancelada.'); return; }
-          w = Math.min(n, Math.max(1, parseInt(a, 10) || 1));
-        }
-        const t = Date.parse(todayIso() + 'T12:00:00Z'), dow = (new Date(t).getUTCDay() + 6) % 7;   // 0 = lunes
-        plan.inicio = new Date(t - (dow + (w - 1) * 7) * 86400000).toISOString().slice(0, 10);
-        if (!validPlan(plan)) throw new Error('El plan leído no está completo.');
-        const lunes = plan.menus[plan.ciclo[0]][1];
-        const opts = ['desayuno', 'almuerzo', 'merienda'].map(k => (plan.opciones[k] || []).length);
-        const gd = plan.guia || {};
-        const gtxt = plan.guia ? '\n· Guías: ' + ((gd.restaurantes || {}).locales || []).length + ' restaurantes, ' + ((gd.super || {}).productos || []).length + ' productos de súper, ' + (gd.recetas || []).length + ' recetas' : '\n· No se pudieron leer las guías (puedes intentarlo luego desde Mi plan)';
-        const ok = confirm('Plan leído: ' + plan.nombre + '\n\n· Ciclo de ' + n + ' semana' + (n > 1 ? 's' : '') + ' (esta semana es la ' + w + ')\n· Opciones: ' + opts[0] + ' de desayuno, ' + opts[1] + ' de media mañana, ' + opts[2] + ' de merienda\n· Ejemplo, lunes: ' + lunes.comida.texto + ' / ' + lunes.cena.texto + gtxt + '\n\n¿Guardar este plan?' + (getPlan() ? ' Sustituirá al que tienes ahora.' : ''));
-        if (!ok) { say('No se ha guardado.'); return; }
-        localStorage.setItem(PLAN_KEY, JSON.stringify(plan));
-        say(''); pageState.tab = 'semana'; refreshAll();
-        alert('Plan guardado. Revisa en «Semana» que los platos coinciden con tu PDF.');
-      } catch (e) { say(''); alert('No se pudo importar el plan: ' + (e && e.message ? e.message : e)); }
+        say('');
+        showReview(root, plan);
+      } catch (e) { say('❌ No se pudo importar el plan: ' + (e && e.message ? e.message : e)); }
     });
     const f3 = root.querySelector('#mhPlanGuidePdf');
     if (f3) f3.addEventListener('change', async ev => {
       const f = ev.target.files && ev.target.files[0]; ev.target.value = '';
       if (!f) return;
-      if (f.size > 10 * 1024 * 1024) { alert('El PDF es demasiado grande (máximo 10 MB).'); return; }
-      if (!confirm('Se leerán del PDF solo las guías (comer fuera, súper, intercambios, recetas y pautas). Tu menú no cambia. Cuenta como una consulta de IA.\n\n¿Continuar?')) return;
+      if (f.size > 10 * 1024 * 1024) { say('El PDF es demasiado grande (máximo 10 MB).'); return; }
       try {
-        say('Leyendo las guías con la IA…');
+        say('⏳ Leyendo las guías con la IA… Tu menú no cambia.');
         const out = await aiPost('/parse-nutrition-guide', await readDataUrl(f));
         const plan = getPlan(); if (!plan || !out.guia) throw new Error('No se pudieron leer.');
         plan.guia = out.guia; localStorage.setItem(PLAN_KEY, JSON.stringify(plan));
-        say(''); refreshAll();
-        alert(hasGuide(plan) ? 'Guías guardadas. Las tienes en las pestañas del Plan.' : 'El PDF no parece tener guías aparte del menú.');
-      } catch (e) { say(''); alert('No se pudieron leer las guías: ' + (e && e.message ? e.message : e)); }
+        refreshAll();
+        const st = document.querySelector('#mhPlanPdfStatus');
+        if (st) st.textContent = hasGuide(plan) ? '✅ Guías guardadas. Las tienes en las pestañas de arriba.' : 'El PDF no parece tener guías aparte del menú.';
+      } catch (e) { say('❌ No se pudieron leer las guías: ' + (e && e.message ? e.message : e)); }
     });
     const rm = root.querySelector('#mhPlanRemove');
     if (rm) rm.addEventListener('click', () => {
       if (!confirm('¿Quitar el plan nutricional? Lo que ya registraste en Comidas no se borra.')) return;
       localStorage.removeItem(PLAN_KEY); refreshAll();
     });
+  }
+  /* Revisión del plan leído, dentro de la página (sin ventanas emergentes, que algunos navegadores bloquean) */
+  function showReview(root, plan) {
+    const box = root.querySelector('#mhPlanReview'); if (!box) return;
+    const n = plan.ciclo.length, lunes = plan.menus[plan.ciclo[0]][1] || plan.menus[plan.ciclo[0]]['1'];
+    const opts = ['desayuno', 'almuerzo', 'merienda'].map(k => (plan.opciones[k] || []).length), gd = plan.guia || {};
+    let week = 1;
+    box.innerHTML = `<div class="mhp-review">
+      <h4>✅ Plan leído: ${esc(plan.nombre || 'Plan nutricional')}</h4>
+      <ul>
+        <li>Ciclo de ${n} semana${n > 1 ? 's' : ''}</li>
+        <li>Opciones: ${opts[0]} de desayuno, ${opts[1]} de media mañana y ${opts[2]} de merienda</li>
+        <li>Ejemplo, lunes: ${esc(lunes.comida.texto)} / ${esc(lunes.cena.texto)}</li>
+        <li>${plan.guia ? 'Guías: ' + ((gd.restaurantes || {}).locales || []).length + ' restaurantes, ' + ((gd.super || {}).productos || []).length + ' productos de súper, ' + (gd.recetas || []).length + ' recetas' : 'No se pudieron leer las guías (podrás intentarlo luego con «Leer guías del PDF»)'}</li>
+      </ul>
+      ${n > 1 ? `<p><b>¿Qué semana del ciclo estás haciendo esta semana?</b></p><div class="mhp-weekpick">${Array.from({ length: n }, (_, i) => `<button type="button" data-wpick="${i + 1}" class="${i === 0 ? 'is-on' : ''}">Semana ${i + 1}</button>`).join('')}</div><p class="mhp-note">Si empiezas el plan ahora, es la semana 1.</p>` : ''}
+      <div class="mhp-data-actions"><button type="button" class="primary-small" data-rsave>Guardar plan</button><button type="button" class="set-add" data-rcancel>Descartar</button></div>
+      ${getPlan() ? '<p class="mhp-note">Sustituirá al plan que tienes ahora.</p>' : ''}
+    </div>`;
+    box.onclick = ev => {
+      const w = ev.target.closest('[data-wpick]');
+      if (w) { week = Number(w.dataset.wpick); box.querySelectorAll('[data-wpick]').forEach(b => b.classList.toggle('is-on', b === w)); return; }
+      if (ev.target.closest('[data-rcancel]')) { box.innerHTML = ''; const st = root.querySelector('#mhPlanPdfStatus'); if (st) st.textContent = 'No se ha guardado.'; return; }
+      if (ev.target.closest('[data-rsave]')) {
+        const t = Date.parse(todayIso() + 'T12:00:00Z'), dow = (new Date(t).getUTCDay() + 6) % 7;   // 0 = lunes
+        plan.inicio = new Date(t - (dow + (week - 1) * 7) * 86400000).toISOString().slice(0, 10);
+        if (!validPlan(plan)) { const st = root.querySelector('#mhPlanPdfStatus'); if (st) st.textContent = '❌ El plan leído no está completo. Prueba a importarlo otra vez.'; return; }
+        localStorage.setItem(PLAN_KEY, JSON.stringify(plan));
+        pageState.tab = 'semana'; refreshAll();
+      }
+    };
   }
   /* En Datos queda un acceso directo, por si alguien lo busca allí */
   function injectDataPanel() {
@@ -925,6 +942,14 @@
       .mhp-hist-btns{display:flex;gap:6px;flex:0 0 auto}.mhp-hist-btns button{padding:6px 12px}
       .mhp-shop-empty{font-size:14px}
       .mhp-head-btns{display:flex;gap:6px;flex-wrap:wrap}
+      .mhp-status{font-size:13.5px;font-weight:600;margin:8px 0 0}
+      .mhp-status:empty{display:none}
+      .mhp-review{border:2px solid #0f5f57;border-radius:14px;padding:10px 12px;margin:10px 0;background:#f3faf7;font-size:13.5px}
+      .mhp-review h4{margin:0 0 4px}
+      .mhp-review ul{margin:4px 0 8px;padding-left:18px}
+      .mhp-weekpick{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+      .mhp-weekpick button{border:1px solid #c9e4da;background:#fff;border-radius:999px;padding:7px 13px;cursor:pointer;color:inherit;font:inherit}
+      .mhp-weekpick button.is-on{background:#0f5f57;border-color:#0f5f57;color:#fff;font-weight:700}
       .mhp-toggle{display:flex;align-items:center;gap:8px;width:100%;background:none;border:0;padding:0;margin:0;text-align:left;cursor:pointer;color:inherit;font:inherit}
       .mhp-toggle h3{margin:0}
       .mhp-chev{font-size:14px;opacity:.6;width:12px}
