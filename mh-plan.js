@@ -1,7 +1,8 @@
 /* MicroHealth · Plan nutricional: «Hoy toca» en Mi día
  * El plan se guarda en los datos de cada usuario (clave micro-health-nutrition-plan-v1),
  * así que se sincroniza con su cuenta y cada persona puede tener el suyo.
- * Se carga importando un archivo .json desde Datos → Plan nutricional.
+ * Apartado propio «Plan» en la barra inferior (el Golf pasa a estar dentro de Entrenar).
+ * Se carga importando el PDF de la nutricionista (o un .json) desde Plan → Mi plan.
  */
 (function () {
   'use strict';
@@ -101,7 +102,7 @@
     box.hidden = false; items = {};
     const fecha = todayIso(), info = dayInfo(plan, fecha);
     const has = (tipo, item) => mealDishes(fecha, tipo).some(d => isFromPlan(d, item));
-    let html = `<div class="mhp-head"><h3>🍽️ Hoy toca <span class="mhp-sub">· semana ${info.week} · ${info.dayName}</span></h3><button type="button" class="set-add mhp-shop-open">🛒 Lista de la compra</button></div>`;
+    let html = `<div class="mhp-head"><h3>🍽️ Hoy toca <span class="mhp-sub">· semana ${info.week} · ${info.dayName}</span></h3><div class="mhp-head-btns"><button type="button" class="set-add mhp-plan-open">📖 Ver plan</button><button type="button" class="set-add mhp-shop-open">🛒 Compra</button></div></div>`;
     if (plan.preEntreno) {
       const pe = plan.preEntreno, done = has(pe.tipo || 'desayuno', pe);
       html += `<div class="mhp-slot"><div class="mhp-label">🍌 Antes de entrenar <span class="mhp-note">${esc(pe.cuando || '')}</span></div>${rowItem(pe.tipo || 'desayuno', pe, { done })}</div>`;
@@ -110,7 +111,11 @@
       let block = '';
       if (s.tipo === 'comida' || s.tipo === 'cena') {
         const it = info.menu[s.tipo];
-        block = rowItem(s.tipo, it, { done: has(s.tipo, it) });
+        const alts = mealDishes(fecha, s.tipo).filter(d => d && d.source === 'plan' && String(d.text || '').trim() !== it.texto && !(plan.preEntreno && String(d.text || '').trim() === plan.preEntreno.texto));
+        if (alts.length) {
+          block = alts.map(d => rowItem(s.tipo, { texto: String(d.text || '').trim() }, { done: true })).join('') + `<div class="mhp-hint">En lugar de: ${esc(it.texto)}</div>`;
+        } else block = rowItem(s.tipo, it, { done: has(s.tipo, it) });
+        block += `<button type="button" class="mhp-alt-btn" data-alt="${s.tipo}">🔄 Alternativas</button>`;
         if (plan.notas && plan.notas[s.tipo]) block += `<div class="mhp-hint">${esc(plan.notas[s.tipo])}</div>`;
       } else {
         const list = (plan.opciones[s.tipo] || []);
@@ -129,6 +134,8 @@
   }
   document.addEventListener('click', ev => {
     if (ev.target.closest && ev.target.closest('.mhp-shop-open')) { openShop(); return; }
+    if (ev.target.closest && ev.target.closest('.mhp-plan-open')) { openPlan('semana'); return; }
+    const ab = ev.target.closest && ev.target.closest('.mhp-alt-btn'); if (ab) { openAlt(ab.dataset.alt); return; }
     const b = ev.target.closest && ev.target.closest('.mhp-btn');
     if (!b) return;
     const ref = items[b.dataset.mhp]; if (!ref) return;
@@ -229,10 +236,11 @@
     return lines.join('\n').trim();
   }
   let shopState = null;   // {monday}
-  function openShop() {
+  function openShop(view) {
     const plan = getPlan(); if (!plan) return;
     const thisMon = mondayOf(todayIso());
     shopState = shopState || { monday: thisMon };
+    shopState.view = view === 'history' ? 'history' : 'list';
     let ov = document.getElementById('mhpShop');
     if (!ov) {
       ov = document.createElement('div'); ov.id = 'mhpShop'; ov.className = 'mhp-shop';
@@ -444,54 +452,300 @@
     catch (e) { prompt('Copia la lista:', text); }
   }
 
-  /* ---- Datos → Plan nutricional (importar / quitar) ---- */
-  function injectDataPanel() {
-    if (document.getElementById('mhPlanData')) return;
-    const after = document.getElementById('mh2Account');
-    if (!after || !after.parentNode) return;
-    const d = document.createElement('details');
-    d.id = 'mhPlanData'; d.className = 'data-edit-details';
-    d.innerHTML = `<summary>Plan nutricional</summary><div class="data-edit-body mhp-data">
-      <p id="mhPlanDataInfo" class="mhp-note"></p>
+  /* =====================================================================
+   * APARTADO «PLAN» (sustituye a la pestaña Golf; el Golf pasa a Entrenar)
+   * ===================================================================== */
+  const PAGE_TABS = [
+    ['semana', '📅 Semana'], ['fuera', '🍱 Comer fuera'], ['super', '🛍️ Súper'], ['intercambios', '🔁 Intercambios'],
+    ['recetas', '👩‍🍳 Recetas'], ['pautas', '📌 Pautas'], ['compra', '🛒 Compra'], ['miplan', '⚙️ Mi plan']
+  ];
+  const pageState = { tab: 'semana', wk: 0, calc: { toma: 'comida', g: 0, a: 0, b: 1, f: 1 } };
+  try { const t = localStorage.getItem('mhp-plan-tab'); if (t && PAGE_TABS.some(x => x[0] === t)) pageState.tab = t; } catch (e) { }
+  const guiaOf = plan => (plan && plan.guia && typeof plan.guia === 'object') ? plan.guia : {};
+  function tabHasData(plan, t) {
+    const g = guiaOf(plan);
+    if (t === 'fuera') return !!(g.restaurantes && ((g.restaurantes.locales || []).length || (g.restaurantes.montar || []).length));
+    if (t === 'super') return !!(g.super && (g.super.productos || []).length);
+    if (t === 'intercambios') return !!(g.intercambios && (g.intercambios.grupos || []).some(x => (x.items || []).length));
+    if (t === 'recetas') return !!(g.recetas || []).length;
+    if (t === 'pautas') return !!((g.pautas || []).length || (g.estructura || []).length || (g.objetivos || []).length);
+    return true;
+  }
+  const hasGuide = plan => ['fuera', 'super', 'intercambios', 'recetas', 'pautas'].some(t => tabHasData(plan, t));
+
+  function ensureSection() {
+    let sec = document.getElementById('plan');
+    if (sec) return sec;
+    const main = document.querySelector('main') || (document.getElementById('entreno') || {}).parentNode;
+    if (!main) return null;
+    sec = document.createElement('section'); sec.id = 'plan'; sec.setAttribute('aria-label', 'Plan nutricional');
+    sec.innerHTML = '<div id="mhpPage" class="mhp-page"></div>';
+    main.appendChild(sec);
+    sec.addEventListener('click', onPageClick);
+    sec.addEventListener('change', onPageChange);
+    return sec;
+  }
+  function selectTab(name) {
+    document.querySelectorAll('#mh23-tabs button').forEach(b => b.classList.toggle('mh23-selected', b.dataset.mh23 === name));
+  }
+  function openPlan(tab) {
+    const sec = ensureSection(); if (!sec) return;
+    if (tab) pageState.tab = tab;
+    const sheet = document.getElementById('mh23-sheet'); if (sheet) sheet.hidden = true;
+    document.querySelectorAll('main > section').forEach(s => s.classList.remove('active'));
+    document.querySelectorAll('nav button[data-sec]').forEach(b => b.classList.remove('active'));
+    sec.classList.add('active');
+    selectTab('plan');
+    renderPage();
+    try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
+  }
+
+  /* ---- barra inferior: Golf → Plan, y botón de Golf dentro de Entrenar ---- */
+  function hookNav() {
+    const gb = document.querySelector('#mh23-tabs button[data-mh23="golf"]');
+    if (gb) { gb.dataset.mh23 = 'plan'; gb.innerHTML = '<span>🥗</span>Plan'; gb.setAttribute('aria-label', 'Plan nutricional'); }
+    if (typeof window.mh23Open === 'function' && !window.mh23Open.__mhp) {
+      const orig = window.mh23Open;
+      window.mh23Open = function (which) {
+        if (which === 'plan') { openPlan(); return; }
+        const r = orig.apply(this, arguments);
+        if (which === 'golf') selectTab('entreno');
+        return r;
+      };
+      window.mh23Open.__mhp = true;
+    }
+    ensureSection();
+    const ent = document.getElementById('entreno');
+    if (ent && !document.getElementById('mhpGolfLink')) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.id = 'mhpGolfLink'; b.className = 'mhp-golf-link';
+      b.innerHTML = '<span class="mhp-golf-ico">⛳</span><span><b>Golf</b><small>Partidas, campos y tarjetas</small></span><span class="mhp-golf-go">›</span>';
+      ent.insertBefore(b, ent.firstChild);
+    }
+    const golf = document.getElementById('golf');
+    if (golf && !document.getElementById('mhpGolfBack')) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.id = 'mhpGolfBack'; b.className = 'set-add mhp-golf-back'; b.textContent = '← Volver a Entrenar';
+      golf.insertBefore(b, golf.firstChild);
+    }
+  }
+  function goGolf() {
+    if (typeof window.mh23Open === 'function') window.mh23Open('golf');
+    else { const n = document.querySelector('nav button[data-sec="golf"]'); if (n) n.click(); }
+    selectTab('entreno');
+  }
+  function goEntreno() {
+    if (typeof window.mh23Open === 'function') window.mh23Open('entreno');
+    else { const n = document.querySelector('nav button[data-sec="entreno"]'); if (n) n.click(); }
+    selectTab('entreno');
+  }
+  document.addEventListener('click', ev => {
+    if (!ev.target.closest) return;
+    if (ev.target.closest('#mhpGolfLink')) { goGolf(); try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { } return; }
+    if (ev.target.closest('#mhpGolfBack')) { goEntreno(); return; }
+    // si alguna otra parte de la app abre el Golf, la pestaña marcada es Entrenar
+    setTimeout(() => { const g = document.getElementById('golf'); if (g && g.classList.contains('active')) selectTab('entreno'); }, 0);
+  });
+
+  /* ---- pintar el apartado ---- */
+  const card = (title, body, cls) => `<div class="mhp-box${cls ? ' ' + cls : ''}">${title ? `<h4>${title}</h4>` : ''}${body}</div>`;
+  const noGuide = '<p class="mhp-empty">Tu plan no trae esta parte. Si el PDF de tu nutricionista la tiene, ve a <button type="button" class="mhp-link" data-tab="miplan">Mi plan</button> y pulsa «Leer guías del PDF».</p>';
+  function renderPage() {
+    const root = document.getElementById('mhpPage'); if (!root) return;
+    const plan = getPlan();
+    let h = `<div class="mhp-page-head"><h2>🥗 Plan nutricional</h2><p class="mhp-note">${plan ? esc(plan.nombre || 'Tu plan') : 'Aquí verás el plan de tu nutricionista: menú, comer fuera, intercambios, recetas y lista de la compra.'}</p></div>`;
+    if (!plan) {
+      root.innerHTML = h + card('Carga tu plan', importHtml(null));
+      bindImport(root); return;
+    }
+    const tabs = PAGE_TABS.filter(([t]) => tabHasData(plan, t));
+    if (!tabs.some(x => x[0] === pageState.tab)) pageState.tab = 'semana';
+    h += `<div class="mhp-tabs" role="tablist">${tabs.map(([t, l]) => `<button type="button" role="tab" data-tab="${t}" class="${t === pageState.tab ? 'is-on' : ''}">${l}</button>`).join('')}</div>`;
+    const g = guiaOf(plan), t = pageState.tab;
+    let body = '';
+    if (t === 'semana') body = pageSemana(plan);
+    else if (t === 'fuera') body = pageFuera(g);
+    else if (t === 'super') body = pageSuper(g);
+    else if (t === 'intercambios') body = pageInter(g);
+    else if (t === 'recetas') body = pageRecetas(g);
+    else if (t === 'pautas') body = pagePautas(plan, g);
+    else if (t === 'compra') body = pageCompra(plan);
+    else body = card('Tu plan', importHtml(plan));
+    root.innerHTML = h + `<div class="mhp-page-body">${body}</div>`;
+    const on = root.querySelector('.mhp-tabs .is-on'); if (on && on.scrollIntoView) try { on.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) { }
+    if (t === 'miplan') bindImport(root);
+    if (t === 'intercambios') renderCalc();
+  }
+
+  function pageSemana(plan) {
+    const tIso = todayIso(), mon = isoAdd(mondayOf(tIso), pageState.wk * 7), info0 = dayInfo(plan, mon);
+    const lbl = pageState.wk === 0 ? 'Esta semana' : pageState.wk === 1 ? 'Próxima semana' : pageState.wk === -1 ? 'Semana pasada' : (pageState.wk > 0 ? 'Dentro de ' + pageState.wk + ' semanas' : 'Hace ' + (-pageState.wk) + ' semanas');
+    let h = `<div class="mhp-weeknav"><button type="button" class="mhp-wk" data-wk="-1" aria-label="Semana anterior">‹</button>
+      <div><b>${lbl}</b><small>Semana ${info0.week} del ciclo · ${fmtDate(mon)} – ${fmtDate(isoAdd(mon, 6))}</small></div>
+      <button type="button" class="mhp-wk" data-wk="1" aria-label="Semana siguiente">›</button></div>`;
+    if (pageState.wk !== 0) h += `<button type="button" class="mhp-link mhp-wk-today" data-wk="0">Volver a esta semana</button>`;
+    for (let i = 0; i < 7; i++) {
+      const iso = isoAdd(mon, i), d = dayInfo(plan, iso), isT = iso === tIso;
+      const dish = (it, tipo) => `<div class="mhp-day-row"><span class="mhp-day-k">${tipo === 'comida' ? '🍽️ Comida' : '🌙 Cena'}</span><span>${esc(it.texto)}${isFuera(it) ? ' <span class="mhp-badge">fuera</span>' : ''}${it.nota ? `<span class="mhp-note"> · ${esc(it.nota)}</span>` : ''}</span></div>`;
+      h += `<div class="mhp-day${isT ? ' is-today' : ''}"><div class="mhp-day-h">${d.dayName.charAt(0).toUpperCase() + d.dayName.slice(1)} ${fmtDate(iso)}${isT ? ' <span class="mhp-badge mhp-badge-on">hoy</span>' : ''}</div>${dish(d.menu.comida, 'comida')}${dish(d.menu.cena, 'cena')}</div>`;
+    }
+    const optHtml = [['desayuno', '☕ Desayuno'], ['almuerzo', '🍎 Media mañana'], ['merienda', '🥪 Merienda']].map(([k, l]) => {
+      const list = plan.opciones[k] || []; if (!list.length) return '';
+      return `<div class="mhp-optgrp"><b>${l}</b><ul>${list.map(o => `<li>${esc(o.texto)}${o.nota ? `<span class="mhp-note"> · ${esc(o.nota)}</span>` : ''}</li>`).join('')}</ul>${plan.notas && plan.notas[k] ? `<div class="mhp-hint">${esc(plan.notas[k])}</div>` : ''}</div>`;
+    }).join('');
+    h += `<details class="mhp-box mhp-fold"><summary>Desayunos, medias mañanas y meriendas <span class="mhp-note">(a elegir cada día)</span></summary>${plan.preEntreno ? `<div class="mhp-optgrp"><b>🍌 Antes de entrenar</b><ul><li>${esc(plan.preEntreno.texto)}${plan.preEntreno.cuando ? `<span class="mhp-note"> · ${esc(plan.preEntreno.cuando)}</span>` : ''}</li></ul></div>` : ''}${optHtml}</details>`;
+    if ((plan.aversiones || []).length) h += `<p class="mhp-note">Sin: ${plan.aversiones.map(esc).join(', ')}.</p>`;
+    return h;
+  }
+  const mapsLink = (n, d) => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(n + ' ' + (d || '') + ' Valencia');
+  function pageFuera(g) {
+    const R = g.restaurantes || {}; if (!tabHasData(getPlan(), 'fuera')) return noGuide;
+    let h = R.intro ? `<p class="mhp-intro">${esc(R.intro)}</p>` : '';
+    if ((R.montar || []).length) h += card('🥗 Cómo montar el poke o el bowl', `<ol class="mhp-steps">${R.montar.map(m => `<li><b>${esc(m.paso)}.</b> ${esc(m.texto)}</li>`).join('')}</ol>`);
+    for (const l of (R.locales || [])) {
+      h += card(`${esc(l.nombre)}`, `${l.direccion ? `<a class="mhp-addr" href="${mapsLink(l.nombre, l.direccion)}" target="_blank" rel="noopener">📍 ${esc(l.direccion)}</a>` : ''}
+        ${l.pedir ? `<p class="mhp-ok"><b>✅ Pedir:</b> ${esc(l.pedir)}</p>` : ''}${l.evitar ? `<p class="mhp-no"><b>✋ Evitar:</b> ${esc(l.evitar)}</p>` : ''}`);
+    }
+    return h;
+  }
+  function pageSuper(g) {
+    const S = g.super || {}; if (!tabHasData(getPlan(), 'super')) return noGuide;
+    return (S.intro ? `<p class="mhp-intro">${esc(S.intro)}</p>` : '') + S.productos.map(p => card(esc(p.producto), `<p>${esc(p.uso)}</p>`)).join('');
+  }
+
+  /* intercambios + calculadora */
+  function scaleQty(txt, f) {
+    if (!txt || f === 1) return txt || '';
+    return String(txt).replace(/\d+(?:[.,]\d+)?/g, m => {
+      let v = parseFloat(m.replace(',', '.')) * f;
+      v = v >= 20 ? Math.round(v / 5) * 5 : Math.round(v * 2) / 2;
+      return String(v).replace('.', ',');
+    });
+  }
+  function calcGroups() {
+    const plan = getPlan(), G = (guiaOf(plan).intercambios || {}).grupos || [];
+    return G.filter(x => (x.items || []).length);
+  }
+  function pageInter(g) {
+    const I = g.intercambios || {}; if (!tabHasData(getPlan(), 'intercambios')) return noGuide;
+    const G = calcGroups();
+    let h = `<div class="mhp-box mhp-calc"><h4>🧮 Calculadora de intercambios</h4><p class="mhp-note">Elige lo que pone tu plan y por qué lo quieres cambiar.</p><div id="mhpCalc"></div></div>`;
+    if (I.nota) h += `<p class="mhp-intro">${esc(I.nota)}</p>`;
+    for (const grp of (I.grupos || [])) {
+      const items = grp.items || [], cena = !grp.solo && items.some(x => x.cena);
+      h += card(esc(grp.nombre), (items.length ? `<table class="mhp-table"><thead><tr><th>Alimento</th><th>Comida</th>${cena ? '<th>Cena</th>' : ''}</tr></thead><tbody>${items.map(x => `<tr><td>${esc(x.alimento)}</td><td>${esc(x.comida)}</td>${cena ? `<td>${esc(x.cena || '—')}</td>` : ''}</tr>`).join('')}</tbody></table>` : '') + (grp.nota ? `<p class="mhp-hint">${esc(grp.nota)}</p>` : ''));
+    }
+    return h;
+  }
+  function renderCalc() {
+    const box = document.getElementById('mhpCalc'); if (!box) return;
+    const G = calcGroups(); if (!G.length) { box.innerHTML = ''; return; }
+    const c = pageState.calc;
+    if (c.g >= G.length) c.g = 0;
+    const grp = G[c.g], items = grp.items;
+    const cenaOk = !grp.solo && items.some(x => x.cena);
+    if (!cenaOk) c.toma = 'comida';
+    if (c.a >= items.length) c.a = 0; if (c.b >= items.length) c.b = Math.min(1, items.length - 1);
+    const qty = it => (c.toma === 'cena' ? it.cena : it.comida) || it.comida || '';
+    const opt = (sel) => items.map((it, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${esc(it.alimento)}</option>`).join('');
+    const A = items[c.a], B = items[c.b];
+    box.innerHTML = `<div class="mhp-calc-grid">
+      <label>Grupo<select data-calc="g">${G.map((x, i) => `<option value="${i}"${i === c.g ? ' selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></label>
+      <label>Toma<select data-calc="toma"><option value="comida"${c.toma === 'comida' ? ' selected' : ''}>Comida</option>${cenaOk ? `<option value="cena"${c.toma === 'cena' ? ' selected' : ''}>Cena</option>` : ''}</select></label>
+      <label class="mhp-wide">En mi plan pone<select data-calc="a">${opt(c.a)}</select></label>
+      <label class="mhp-wide">Lo cambio por<select data-calc="b">${opt(c.b)}</select></label>
+      <label>Raciones<select data-calc="f">${[[0.5, '½'], [1, '1'], [1.5, '1½'], [2, '2']].map(([v, l]) => `<option value="${v}"${v === c.f ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+    </div>
+    <div class="mhp-calc-res"><span>${esc(scaleQty(qty(A), c.f))} de ${esc(A.alimento.toLowerCase())}</span><b>⇄</b><span><strong>${esc(scaleQty(qty(B), c.f))}</strong> de ${esc(B.alimento.toLowerCase())}</span></div>
+    ${grp.solo === 'comida' ? '<p class="mhp-hint">Este grupo solo va en la comida: en la cena no se toman hidratos.</p>' : ''}`;
+  }
+  function pageRecetas(g) {
+    if (!tabHasData(getPlan(), 'recetas')) return noGuide;
+    const tipoL = { comida: 'Comida', cena: 'Cena', otro: '' };
+    return g.recetas.map(r => `<details class="mhp-box mhp-fold"><summary>${esc(r.titulo)}${tipoL[r.tipo] ? ` <span class="mhp-badge">${tipoL[r.tipo]}</span>` : ''}</summary>
+      ${r.ingredientes ? `<p><b>Ingredientes:</b> ${esc(r.ingredientes)}</p>` : ''}${(r.pasos || []).length ? `<ol class="mhp-steps">${r.pasos.map(p => `<li>${esc(p)}</li>`).join('')}</ol>` : ''}</details>`).join('')
+      + '<p class="mhp-note">Las cantidades de cada ingrediente son las de tus raciones (mira Intercambios).</p>';
+  }
+  function pagePautas(plan, g) {
+    if (!tabHasData(plan, 'pautas')) return noGuide;
+    let h = '';
+    if ((g.objetivos || []).length) h += card('🎯 Objetivos', `<ul>${g.objetivos.map(o => `<li>${esc(o)}</li>`).join('')}</ul>`);
+    if ((g.estructura || []).length) h += card('🍽️ Cómo es cada toma', g.estructura.map(x => `<p><b>${esc(x.titulo)}:</b> ${esc(x.texto)}</p>`).join(''));
+    if ((g.pautas || []).length) h += card('📌 Pautas generales', g.pautas.map(x => `<p><b>${esc(x.titulo)}.</b> ${esc(x.texto)}</p>`).join(''));
+    return h;
+  }
+  function pageCompra(plan) {
+    const mon = mondayOf(todayIso()), w = loadShop()[mon];
+    let st = 'Aún no has preparado la lista de esta semana.';
+    if (w && w.snap) { const total = w.snap.length, done = (w.checked || []).length; st = done + ' de ' + total + ' productos comprados esta semana.'; }
+    return card('🛒 Lista de la compra', `<p>${esc(st)}</p><p class="mhp-note">Se prepara con el menú de la semana y las opciones que sueles elegir. Puedes ajustarla, marcar lo comprado y anotar lo que compras de verdad.</p>
+      <div class="mhp-data-actions"><button type="button" class="primary-small" data-shop="list">Abrir la lista</button><button type="button" class="set-add" data-shop="history">🗂️ Historial (12 semanas)</button></div>`);
+  }
+
+  function onPageClick(ev) {
+    const t = ev.target.closest('[data-tab]');
+    if (t) { pageState.tab = t.dataset.tab; try { localStorage.setItem('mhp-plan-tab', pageState.tab); } catch (e) { } renderPage(); return; }
+    const wk = ev.target.closest('[data-wk]');
+    if (wk) { const d = Number(wk.dataset.wk); pageState.wk = d === 0 ? 0 : Math.max(-8, Math.min(8, pageState.wk + d)); renderPage(); return; }
+    const sh = ev.target.closest('[data-shop]'); if (sh) { openShop(sh.dataset.shop); return; }
+  }
+  function onPageChange(ev) {
+    const s = ev.target.closest('[data-calc]'); if (!s) return;
+    const k = s.dataset.calc, c = pageState.calc;
+    if (k === 'toma') c.toma = s.value; else if (k === 'f') c.f = Number(s.value) || 1;
+    else { c[k] = Number(s.value) || 0; if (k === 'g') { c.a = 0; c.b = 1; } }
+    renderCalc();
+  }
+
+  /* ---- Mi plan: importar / guías / quitar ---- */
+  function importHtml(plan) {
+    const g = plan && hasGuide(plan);
+    return `<p id="mhPlanDataInfo" class="mhp-note">${plan ? esc(plan.nombre || 'Plan cargado') + ' · ciclo de ' + plan.ciclo.length + ' semana' + (plan.ciclo.length > 1 ? 's' : '') + ' desde el ' + plan.inicio.split('-').reverse().join('/') + (g ? ' · con guías' : '') : 'No tienes ningún plan cargado. Sube el PDF que te dio tu nutricionista y la IA lo pasará a la app.'}</p>
       <div class="mhp-data-actions">
-        <label class="primary-small mhp-import">Importar PDF de mi nutricionista<input type="file" id="mhPlanPdf" accept=".pdf,application/pdf" hidden></label>
+        <label class="primary-small mhp-import">${plan ? 'Importar un PDF nuevo' : 'Importar PDF de mi nutricionista'}<input type="file" id="mhPlanPdf" accept=".pdf,application/pdf" hidden></label>
+        ${plan ? `<label class="set-add mhp-import">${g ? 'Volver a leer las guías del PDF' : 'Leer guías del PDF'}<input type="file" id="mhPlanGuidePdf" accept=".pdf,application/pdf" hidden></label>` : ''}
         <label class="set-add mhp-import">Importar archivo .json<input type="file" id="mhPlanFile" accept=".json,application/json" hidden></label>
-        <button type="button" class="set-add" id="mhPlanRemove">Quitar plan</button>
+        ${plan ? '<button type="button" class="set-add" id="mhPlanRemove">Quitar plan</button>' : ''}
       </div>
-      <p id="mhPlanPdfStatus" class="mhp-note"></p></div>`;
-    after.parentNode.insertBefore(d, after.nextSibling);
-    const info = () => {
-      const p = getPlan(), el = document.getElementById('mhPlanDataInfo');
-      if (el) el.textContent = p ? (p.nombre || 'Plan cargado') + ' · ciclo de ' + p.ciclo.length + ' semanas desde el ' + p.inicio.split('-').reverse().join('/') : 'No tienes ningún plan cargado.';
-      const rm = document.getElementById('mhPlanRemove'); if (rm) rm.hidden = !p;
-    };
-    info();
-    d.querySelector('#mhPlanFile').addEventListener('change', async ev => {
+      <p id="mhPlanPdfStatus" class="mhp-note"></p>
+      ${plan && !g ? '<p class="mhp-note">Las guías (comer fuera, súper, intercambios, recetas y pautas) se leen del mismo PDF con «Leer guías del PDF».</p>' : ''}`;
+  }
+  const aiBase = () => window.MHPLAN_AI_URL || (typeof getAiBackendUrl === 'function' ? getAiBackendUrl() : 'https://mi-evolucion-foof-ai.miguel-ferrer.workers.dev');
+  const readDataUrl = f => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).replace(/^data:[^;]*;/, 'data:application/pdf;')); r.onerror = () => ko(r.error); r.readAsDataURL(f); });
+  async function aiPost(path, dataUrl) {
+    const resp = await fetch(aiBase() + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pdfDataUrl: dataUrl }) });
+    const out = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(out.error || ('Error ' + resp.status));
+    return out;
+  }
+  const refreshAll = () => { paint(); if (document.getElementById('plan') && document.getElementById('plan').classList.contains('active')) renderPage(); };
+  function bindImport(root) {
+    const say = t => { const el = root.querySelector('#mhPlanPdfStatus'); if (el) el.textContent = t; };
+    const f1 = root.querySelector('#mhPlanFile');
+    if (f1) f1.addEventListener('change', async ev => {
       const f = ev.target.files && ev.target.files[0]; ev.target.value = '';
       if (!f) return;
       try {
         const p = JSON.parse(await f.text());
         if (!validPlan(p)) throw new Error('formato');
         localStorage.setItem(PLAN_KEY, JSON.stringify(p));
-        info(); paint();
-        alert('Plan cargado. Lo verás en Mi día, en «Hoy toca».');
+        pageState.tab = 'semana'; refreshAll();
+        alert('Plan cargado. Lo verás aquí y en Mi día, en «Hoy toca».');
       } catch (e) { alert('Ese archivo no es un plan nutricional válido para MicroHealth.'); }
     });
-    d.querySelector('#mhPlanPdf').addEventListener('change', async ev => {
+    const f2 = root.querySelector('#mhPlanPdf');
+    if (f2) f2.addEventListener('change', async ev => {
       const f = ev.target.files && ev.target.files[0]; ev.target.value = '';
       if (!f) return;
-      const stEl = document.getElementById('mhPlanPdfStatus');
-      const say = t => { if (stEl) stEl.textContent = t; };
       if (f.size > 10 * 1024 * 1024) { alert('El PDF es demasiado grande (máximo 10 MB).'); return; }
-      if (!confirm('El PDF se enviará a la IA de MicroHealth para leerlo y pasarlo al formato de la app. Cuenta como una consulta de IA.\n\n¿Continuar?')) return;
+      if (!confirm('El PDF se enviará a la IA de MicroHealth para leer el menú y las guías (comer fuera, intercambios, recetas…). Cuenta como dos consultas de IA.\n\n¿Continuar?')) return;
       try {
-        say('Leyendo el plan con la IA… puede tardar hasta un minuto.');
-        const dataUrl = await new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => ko(r.error); r.readAsDataURL(f); });
-        const base = window.MHPLAN_AI_URL || (typeof getAiBackendUrl === 'function' ? getAiBackendUrl() : 'https://mi-evolucion-foof-ai.miguel-ferrer.workers.dev');
-        const resp = await fetch(base + '/parse-nutrition-plan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pdfDataUrl: String(dataUrl).replace(/^data:[^;]*;/, 'data:application/pdf;') }) });
-        const out = await resp.json().catch(() => ({}));
-        if (!resp.ok || !out.plan) throw new Error(out.error || ('Error ' + resp.status));
-        const plan = out.plan, n = plan.ciclo.length;
+        say('Leyendo el plan con la IA… puede tardar uno o dos minutos.');
+        const dataUrl = await readDataUrl(f);
+        const [outPlan, outGuide] = await Promise.all([aiPost('/parse-nutrition-plan', dataUrl), aiPost('/parse-nutrition-guide', dataUrl).catch(() => null)]);
+        if (!outPlan.plan) throw new Error('La IA no devolvió el plan.');
+        const plan = outPlan.plan, n = plan.ciclo.length;
+        if (outGuide && outGuide.guia) plan.guia = outGuide.guia;
         let w = 1;
         if (n > 1) {
           const a = prompt('Este plan tiene un ciclo de ' + n + ' semanas.\n¿Qué semana del ciclo estás haciendo ESTA semana? (1 a ' + n + ')', '1');
@@ -503,18 +757,97 @@
         if (!validPlan(plan)) throw new Error('El plan leído no está completo.');
         const lunes = plan.menus[plan.ciclo[0]][1];
         const opts = ['desayuno', 'almuerzo', 'merienda'].map(k => (plan.opciones[k] || []).length);
-        const ok = confirm('Plan leído: ' + plan.nombre + '\n\n· Ciclo de ' + n + ' semana' + (n > 1 ? 's' : '') + ' (esta semana es la ' + w + ')\n· Opciones: ' + opts[0] + ' de desayuno, ' + opts[1] + ' de media mañana, ' + opts[2] + ' de merienda\n· Ejemplo, lunes: ' + lunes.comida.texto + ' / ' + lunes.cena.texto + '\n\n¿Guardar este plan?' + (getPlan() ? ' Sustituirá al que tienes ahora.' : ''));
+        const gd = plan.guia || {};
+        const gtxt = plan.guia ? '\n· Guías: ' + ((gd.restaurantes || {}).locales || []).length + ' restaurantes, ' + ((gd.super || {}).productos || []).length + ' productos de súper, ' + (gd.recetas || []).length + ' recetas' : '\n· No se pudieron leer las guías (puedes intentarlo luego desde Mi plan)';
+        const ok = confirm('Plan leído: ' + plan.nombre + '\n\n· Ciclo de ' + n + ' semana' + (n > 1 ? 's' : '') + ' (esta semana es la ' + w + ')\n· Opciones: ' + opts[0] + ' de desayuno, ' + opts[1] + ' de media mañana, ' + opts[2] + ' de merienda\n· Ejemplo, lunes: ' + lunes.comida.texto + ' / ' + lunes.cena.texto + gtxt + '\n\n¿Guardar este plan?' + (getPlan() ? ' Sustituirá al que tienes ahora.' : ''));
         if (!ok) { say('No se ha guardado.'); return; }
         localStorage.setItem(PLAN_KEY, JSON.stringify(plan));
-        info(); paint(); say('');
-        alert('Plan guardado. Lo verás en Mi día, en «Hoy toca». Revisa los primeros días que los platos coinciden con tu PDF.');
+        say(''); pageState.tab = 'semana'; refreshAll();
+        alert('Plan guardado. Revisa en «Semana» que los platos coinciden con tu PDF.');
       } catch (e) { say(''); alert('No se pudo importar el plan: ' + (e && e.message ? e.message : e)); }
     });
-    d.querySelector('#mhPlanRemove').addEventListener('click', () => {
+    const f3 = root.querySelector('#mhPlanGuidePdf');
+    if (f3) f3.addEventListener('change', async ev => {
+      const f = ev.target.files && ev.target.files[0]; ev.target.value = '';
+      if (!f) return;
+      if (f.size > 10 * 1024 * 1024) { alert('El PDF es demasiado grande (máximo 10 MB).'); return; }
+      if (!confirm('Se leerán del PDF solo las guías (comer fuera, súper, intercambios, recetas y pautas). Tu menú no cambia. Cuenta como una consulta de IA.\n\n¿Continuar?')) return;
+      try {
+        say('Leyendo las guías con la IA…');
+        const out = await aiPost('/parse-nutrition-guide', await readDataUrl(f));
+        const plan = getPlan(); if (!plan || !out.guia) throw new Error('No se pudieron leer.');
+        plan.guia = out.guia; localStorage.setItem(PLAN_KEY, JSON.stringify(plan));
+        say(''); refreshAll();
+        alert(hasGuide(plan) ? 'Guías guardadas. Las tienes en las pestañas del Plan.' : 'El PDF no parece tener guías aparte del menú.');
+      } catch (e) { say(''); alert('No se pudieron leer las guías: ' + (e && e.message ? e.message : e)); }
+    });
+    const rm = root.querySelector('#mhPlanRemove');
+    if (rm) rm.addEventListener('click', () => {
       if (!confirm('¿Quitar el plan nutricional? Lo que ya registraste en Comidas no se borra.')) return;
-      localStorage.removeItem(PLAN_KEY); info(); paint();
+      localStorage.removeItem(PLAN_KEY); refreshAll();
     });
   }
+  /* En Datos queda un acceso directo, por si alguien lo busca allí */
+  function injectDataPanel() {
+    if (document.getElementById('mhPlanData')) return;
+    const after = document.getElementById('mh2Account');
+    if (!after || !after.parentNode) return;
+    const d = document.createElement('details');
+    d.id = 'mhPlanData'; d.className = 'data-edit-details';
+    d.innerHTML = `<summary>Plan nutricional</summary><div class="data-edit-body mhp-data"><p class="mhp-note">El plan de tu nutricionista tiene ahora su propio apartado, «Plan», en la barra de abajo.</p><button type="button" class="primary-small mhp-goplan">Ir a Plan → Mi plan</button></div>`;
+    after.parentNode.insertBefore(d, after.nextSibling);
+    d.querySelector('.mhp-goplan').addEventListener('click', () => openPlan('miplan'));
+  }
+
+  /* ---- Alternativas para la comida o la cena de hoy ---- */
+  function openAlt(tipo) {
+    const plan = getPlan(); if (!plan || !appReady()) return;
+    const fecha = todayIso(), info = dayInfo(plan, fecha), planned = info.menu[tipo], g = guiaOf(plan);
+    const alts = []; // {grp, texto, sub, est}
+    const mon = mondayOf(fecha);
+    const seen = new Set([planned.texto]);
+    for (let i = 0; i < 7; i++) {
+      const d = dayInfo(plan, isoAdd(mon, i)), it = d.menu[tipo];
+      if (!it || isFuera(it) || seen.has(it.texto)) continue; seen.add(it.texto);
+      alts.push({ grp: 'dia', texto: it.texto, sub: 'El del ' + d.dayName, est: it.est, nota: it.nota });
+    }
+    if (tipo === 'comida') {
+      for (const l of ((g.restaurantes || {}).locales || [])) alts.push({ grp: 'fuera', texto: 'Comida fuera · ' + l.nombre, sub: l.pedir, est: planned.est });
+      for (const p of ((g.super || {}).productos || [])) alts.push({ grp: 'super', texto: 'Súper · ' + p.producto, sub: p.uso, est: planned.est });
+    } else {
+      alts.push({ grp: 'fuera', texto: 'Cena fuera · proteína a la plancha + verdura', sub: 'Pescado, carne o huevos a la plancha con verdura o ensalada. Sin pan, patata ni arroz. Salsas aparte.', est: planned.est });
+    }
+    altState = { tipo, planned, alts };
+    let ov = document.getElementById('mhpAlt');
+    if (!ov) {
+      ov = document.createElement('div'); ov.id = 'mhpAlt'; ov.className = 'mhp-shop';
+      ov.addEventListener('click', ev => {
+        if (ev.target === ov || ev.target.closest('.mhp-shop-close')) { ov.remove(); return; }
+        const tb = ev.target.closest('[data-gotab]'); if (tb) { ov.remove(); openPlan(tb.dataset.gotab); return; }
+        const b = ev.target.closest('[data-altreg]'); if (!b || !altState) return;
+        const a = altState.alts[Number(b.dataset.altreg)]; if (!a) return;
+        const fe = todayIso();
+        const current = mealDishes(fe, altState.tipo).filter(d => d && d.source === 'plan' && !(plan.preEntreno && String(d.text || '').trim() === plan.preEntreno.texto));
+        current.forEach(d => unregister(altState.tipo, { texto: String(d.text || '').trim() }));
+        register(altState.tipo, { texto: a.texto, est: a.est });
+        ov.remove();
+      });
+      document.body.appendChild(ov);
+    }
+    const grp = (key, title) => {
+      const list = alts.map((a, i) => [a, i]).filter(([a]) => a.grp === key); if (!list.length) return '';
+      return `<div class="mhp-shop-sec"><h4>${title}</h4>${list.map(([a, i]) => `<div class="mhp-alt-item"><div><b>${esc(a.texto.replace(/^(Comida fuera|Súper) · /, ''))}</b>${a.sub ? `<small>${esc(a.sub)}</small>` : ''}</div><button type="button" class="primary-small" data-altreg="${i}">Registrar</button></div>`).join('')}</div>`;
+    };
+    ov.innerHTML = `<div class="mhp-shop-panel" role="dialog" aria-label="Alternativas">
+      <div class="mhp-shop-top"><h3>🔄 Alternativas · ${tipo === 'comida' ? 'comida' : 'cena'}</h3><button type="button" class="mhp-shop-close" aria-label="Cerrar">✕</button></div>
+      <p class="mhp-note">Hoy toca: <b>${esc(planned.texto)}</b>. Si eliges otra cosa, se registra en Comidas en su lugar.</p>
+      ${grp('dia', '📅 Cambiar por otro día de esta semana')}
+      ${grp('fuera', tipo === 'comida' ? '🍱 Comer fuera' : '🍽️ Cenar fuera')}
+      ${grp('super', '🛍️ Del súper')}
+      <div class="mhp-data-actions mhp-alt-foot">${tabHasData(plan, 'intercambios') ? '<button type="button" class="set-add" data-gotab="intercambios">🔁 Cambiar solo un ingrediente</button>' : ''}${tabHasData(plan, 'fuera') ? '<button type="button" class="set-add" data-gotab="fuera">🥗 Cómo pedir fuera</button>' : ''}</div>
+      <p class="mhp-foot">Las calorías de las alternativas de fuera y del súper se apuntan iguales a las del plato del plan (aproximadas). Puedes corregirlas en Comidas.</p></div>`;
+  }
+  let altState = null;
 
   function injectCss() {
     const st = document.createElement('style');
@@ -580,22 +913,83 @@
       .mhp-shop-pastnote{font-size:13px;background:#fff7e6;border:1px solid #f1dcae;border-radius:10px;padding:8px 10px}
       .mhp-hist-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 2px;border-bottom:1px solid #eef2f1;font-size:14px}
       .mhp-hist-btns{display:flex;gap:6px;flex:0 0 auto}.mhp-hist-btns button{padding:6px 12px}
-      .mhp-shop-empty{font-size:14px}`;
+      .mhp-shop-empty{font-size:14px}
+      .mhp-head-btns{display:flex;gap:6px;flex-wrap:wrap}
+      .mhp-alt-btn{border:0;background:none;color:#0f5f57;font-weight:700;font-size:12.5px;padding:4px 0;cursor:pointer}
+      .mhp-alt-item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid #f0f3f2;font-size:14px}
+      .mhp-alt-item small{display:block;font-size:12px;opacity:.68;margin-top:2px;line-height:1.35}
+      .mhp-alt-item button{flex:0 0 auto;padding:6px 12px}
+      .mhp-alt-foot{margin-top:14px}
+      .mhp-golf-link{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:#f3faf7;border:1px solid #c9e4da;border-radius:15px;padding:10px 14px;margin:0 0 12px;cursor:pointer;color:inherit;font:inherit}
+      .mhp-golf-link small{display:block;font-size:12px;opacity:.65}
+      .mhp-golf-ico{font-size:24px}
+      .mhp-golf-go{margin-left:auto;font-size:22px;opacity:.5}
+      .mhp-golf-back{margin:0 0 12px}
+      #plan:not(.active){display:none}
+      .mhp-page{max-width:760px;margin:0 auto}
+      .mhp-page-head h2{margin:4px 0 2px}
+      .mhp-page-head p{margin:0 0 10px}
+      .mhp-tabs{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;margin:0 0 6px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+      .mhp-tabs::-webkit-scrollbar{display:none}
+      .mhp-tabs button{flex:0 0 auto;border:1px solid #c9e4da;background:#fff;border-radius:999px;padding:7px 13px;font-size:13.5px;cursor:pointer;color:inherit;white-space:nowrap}
+      .mhp-tabs button.is-on{background:#0f5f57;border-color:#0f5f57;color:#fff;font-weight:700}
+      .mhp-box{background:#fff;border:1px solid #e3ece8;border-radius:14px;padding:12px 14px;margin:0 0 10px;font-size:14px;line-height:1.45}
+      .mhp-box h4{margin:0 0 6px;font-size:15px}
+      .mhp-box p{margin:6px 0}
+      .mhp-box ul,.mhp-box ol{margin:4px 0;padding-left:20px}
+      .mhp-box li{margin:3px 0}
+      .mhp-fold summary{cursor:pointer;font-weight:700}
+      .mhp-fold[open] summary{margin-bottom:6px}
+      .mhp-intro{font-size:13.5px;opacity:.8;margin:2px 0 10px;line-height:1.45}
+      .mhp-empty{font-size:14px;background:#fff7e6;border:1px solid #f1dcae;border-radius:12px;padding:10px 12px}
+      .mhp-link{border:0;background:none;color:#0f5f57;font-weight:700;text-decoration:underline;cursor:pointer;padding:0;font:inherit}
+      .mhp-weeknav{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#f3faf7;border:1px solid #c9e4da;border-radius:14px;padding:8px;margin-bottom:8px;text-align:center}
+      .mhp-weeknav small{display:block;font-size:12px;opacity:.7}
+      .mhp-wk{width:38px;height:38px;border-radius:10px;border:1px solid #c9e4da;background:#fff;font-size:20px;cursor:pointer;color:inherit}
+      .mhp-wk-today{display:block;margin:0 auto 8px;font-size:13px}
+      .mhp-day{background:#fff;border:1px solid #e3ece8;border-radius:14px;padding:9px 12px;margin-bottom:8px}
+      .mhp-day.is-today{border:2px solid #0f5f57;background:#f3faf7}
+      .mhp-day-h{font-weight:700;font-size:14px;margin-bottom:4px}
+      .mhp-day-row{display:flex;gap:8px;font-size:13.5px;line-height:1.4;padding:2px 0}
+      .mhp-day-k{flex:0 0 78px;opacity:.7;font-size:12.5px}
+      .mhp-badge{display:inline-block;font-size:11px;font-weight:700;background:#eef4f2;border-radius:999px;padding:1px 7px;vertical-align:1px}
+      .mhp-badge-on{background:#0f5f57;color:#fff}
+      .mhp-optgrp{margin:8px 0}
+      .mhp-addr{display:inline-block;font-size:13px;color:#0f5f57;margin-bottom:2px}
+      .mhp-ok{background:#f0f9f4;border-radius:10px;padding:7px 9px}
+      .mhp-no{background:#fdf3f1;border-radius:10px;padding:7px 9px}
+      .mhp-steps li{margin:4px 0}
+      .mhp-table{width:100%;border-collapse:collapse;font-size:13px}
+      .mhp-table th{text-align:left;font-size:12px;opacity:.7;font-weight:600;padding:4px 4px;border-bottom:1px solid #e3ece8}
+      .mhp-table td{padding:6px 4px;border-bottom:1px solid #f0f3f2;vertical-align:top}
+      .mhp-table td:not(:first-child){font-weight:700;width:30%}
+      .mhp-table td{overflow-wrap:anywhere}
+      .mhp-page,.mhp-box{min-width:0;max-width:100%;box-sizing:border-box}
+      .mhp-calc{background:#f3faf7;border-color:#c9e4da}
+      .mhp-calc-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+      .mhp-calc-grid label{display:flex;flex-direction:column;font-size:12px;font-weight:600;gap:3px;min-width:0}
+      .mhp-calc-grid .mhp-wide{grid-column:1 / -1}
+      .mhp-calc-grid select{font:inherit;font-size:14px;padding:7px;border-radius:9px;border:1px solid #c9e4da;background:#fff;color:inherit;width:100%;min-width:0}
+      .mhp-calc-res{display:flex;align-items:center;gap:10px;background:#fff;border-radius:12px;padding:10px 12px;margin-top:10px;font-size:14px}
+      .mhp-calc-res span{flex:1}
+      .mhp-calc-res b{font-size:18px;color:#0f5f57}
+      .mhp-calc-res strong{font-size:16px;color:#0f5f57}`;
     document.head.appendChild(st);
   }
 
   /* ---- arranque ---- */
   function start() {
-    injectCss(); injectDataPanel(); paint();
+    injectCss(); injectDataPanel(); hookNav(); paint();
     if (typeof render === 'function' && !render.__mhp) {
       const orig = render;
       render = function () { const r = orig.apply(this, arguments); try { paint(); } catch (e) { } return r; };
       render.__mhp = true;
     }
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') paint(); });
-    setInterval(() => { if (document.visibilityState === 'visible') { injectDataPanel(); paint(); } }, 60000);
-    setTimeout(injectDataPanel, 1500);
+    setInterval(() => { if (document.visibilityState === 'visible') { injectDataPanel(); hookNav(); paint(); } }, 60000);
+    setTimeout(() => { injectDataPanel(); hookNav(); }, 1500);
+    setTimeout(hookNav, 4000);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
-  window.MHPlan = { paint, getPlan, dayInfo };
+  window.MHPlan = { paint, getPlan, dayInfo, openPlan, openAlt };
 })();
