@@ -1035,7 +1035,18 @@
       .mh2-pass input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid rgba(127,127,127,.35);font-size:16px}
       .mh2-pass-msg{font-size:13px}
       .mh2-inv-out{display:grid;gap:8px;padding:10px;border-radius:10px;background:#f3faf7;border:1px solid #c9e4da;font-size:13.5px;line-height:1.4}
-      .mh2-inv-link{font-size:12px;word-break:break-all;opacity:.75}`;
+      .mh2-inv-link{font-size:12px;word-break:break-all;opacity:.75}
+      .mh2-users-head{display:flex;justify-content:space-between;align-items:center;margin-top:8px}
+      .mh2-users{display:grid;gap:6px}
+      .mh2-user{border:1px solid rgba(127,127,127,.22);border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.4}
+      .mh2-user-top{display:flex;justify-content:space-between;gap:8px;align-items:center}
+      .mh2-user-mail{font-weight:700;word-break:break-all}
+      .mh2-chip{flex:0 0 auto;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px;background:#e8f5f1;color:#0b7a6b}
+      .mh2-chip.pend{background:#fff4e0;color:#9a5b00}
+      .mh2-user-sub{opacity:.7;font-size:12px}
+      .mh2-user-btns{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+      .mh2-user-btns button{padding:4px 10px;font-size:12.5px}
+      .mh2-del{color:#b91c1c !important}`;
     document.head.appendChild(style);
 
     const old = document.getElementById('syncConfig');
@@ -1066,6 +1077,8 @@
           <button type="button" class="primary-small" id="mh2InvGo">Crear enlace</button>
           <div class="mh2-pass-msg" id="mh2InvMsg"></div>
           <div class="mh2-inv-out" id="mh2InvOut" hidden></div>
+          <div class="mh2-users-head"><b>👥 Mis invitados</b><button type="button" class="set-add" id="mh2UsersReload" style="padding:4px 10px">Actualizar</button></div>
+          <div id="mh2Users" class="mh2-users"><div class="mh2-acc-note">Cargando…</div></div>
         </div>
         <div class="mh2-pass" id="mh2PassBox" hidden>
           <input type="password" id="mh2P1" placeholder="Contraseña nueva (mínimo 8 caracteres)" autocomplete="new-password">
@@ -1121,8 +1134,8 @@
     });
     const invBox = panel.querySelector('#mh2InvBox'), invMsg = panel.querySelector('#mh2InvMsg'), invOut = panel.querySelector('#mh2InvOut');
     panel.querySelector('#mh2InvToggle').addEventListener('click', () => { invBox.hidden = !invBox.hidden; invMsg.textContent = ''; });
-    panel.querySelector('#mh2InvGo').addEventListener('click', async () => {
-      const email = panel.querySelector('#mh2InvEmail').value.trim();
+    panel.querySelector('#mh2InvGo').addEventListener('click', () => createInvite(panel.querySelector('#mh2InvEmail').value.trim()));
+    async function createInvite(email) {
       invOut.hidden = true; invMsg.style.color = '#b91c1c';
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { invMsg.textContent = 'Escribe un correo válido.'; return; }
       const go = panel.querySelector('#mh2InvGo'); go.disabled = true; invMsg.style.color = ''; invMsg.textContent = 'Creando…';
@@ -1143,8 +1156,57 @@
           catch (e) { prompt('Copia el mensaje:', text); }
         });
         invOut.hidden = false;
+        loadUsers();
       } catch (e) { invMsg.style.color = '#b91c1c'; invMsg.textContent = e.message; }
       finally { go.disabled = false; }
+    }
+
+    /* ---- lista de invitados: estado, último acceso, IA de hoy, reenviar y eliminar ---- */
+    const usersBox = panel.querySelector('#mh2Users');
+    const fmtWhen = iso => {
+      if (!iso) return '';
+      const d = new Date(iso), diff = (Date.now() - d) / 1000;
+      if (diff < 3600) return 'hace ' + Math.max(1, Math.round(diff / 60)) + ' min';
+      if (diff < 86400) return 'hace ' + Math.round(diff / 3600) + ' h';
+      if (diff < 86400 * 7) { const n = Math.round(diff / 86400); return n <= 1 ? 'ayer' : 'hace ' + n + ' días'; }
+      return d.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: '2-digit' });
+    };
+    async function loadUsers() {
+      usersBox.innerHTML = '<div class="mh2-acc-note">Cargando…</div>';
+      try {
+        const j = await adminPost('/admin/users');
+        const list = j.users || [];
+        if (!list.length) { usersBox.innerHTML = '<div class="mh2-acc-note">Aún no hay nadie.</div>'; return; }
+        usersBox.innerHTML = list.map(u => `<div class="mh2-user">
+          <div class="mh2-user-top"><span class="mh2-user-mail">${escHtml(u.email)}${u.me ? ' (tú)' : ''}</span><span class="mh2-chip${u.accepted ? '' : ' pend'}">${u.accepted ? 'Ha entrado' : 'Pendiente'}</span></div>
+          <div class="mh2-user-sub">${u.accepted ? (u.lastSignIn ? 'Último acceso: ' + fmtWhen(u.lastSignIn) : 'Cuenta activa') : 'Invitado ' + fmtWhen(u.invited || u.created) + ' · aún no ha abierto el enlace'}${u.accepted ? ' · IA hoy: ' + u.aiToday + (u.aiLimit != null ? ' de ' + u.aiLimit : '') : ''}</div>
+          ${u.me ? '' : `<div class="mh2-user-btns">${u.accepted ? `<button type="button" class="set-add" data-mh2pass="${escHtml(u.email)}">Enlace de contraseña nueva</button>` : `<button type="button" class="set-add" data-mh2resend="${escHtml(u.email)}">Reenviar enlace</button>`}<button type="button" class="set-add mh2-del" data-mh2del="${escHtml(u.email)}">Eliminar</button></div>`}
+        </div>`).join('');
+      } catch (e) { usersBox.innerHTML = '<div class="mh2-acc-note" style="color:#b91c1c">' + escHtml(e.message) + '</div>'; }
+    }
+    panel.querySelector('#mh2InvToggle').addEventListener('click', () => { if (!invBox.hidden) loadUsers(); });
+    panel.querySelector('#mh2UsersReload').addEventListener('click', loadUsers);
+    usersBox.addEventListener('click', async ev => {
+      const rs = ev.target.closest('[data-mh2resend],[data-mh2pass]');
+      if (rs) {
+        const email = rs.dataset.mh2resend || rs.dataset.mh2pass;
+        panel.querySelector('#mh2InvEmail').value = email;
+        await createInvite(email);
+        invOut.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      const del = ev.target.closest('[data-mh2del]');
+      if (!del) return;
+      const email = del.dataset.mh2del;
+      if (!confirm('¿Eliminar la cuenta de ' + email + '?\n\nSe borrarán para siempre sus datos (peso, comidas, entrenos, plan…), sus fotos y documentos. No podrá volver a entrar.\n\nNo se puede deshacer.')) return;
+      const typed = prompt('Para confirmar, escribe ELIMINAR');
+      if (!typed || typed.trim().toUpperCase() !== 'ELIMINAR') { alert('No se ha eliminado nada.'); return; }
+      del.disabled = true; del.textContent = 'Eliminando…';
+      try {
+        const j = await adminPost('/admin/delete', { email });
+        alert('Cuenta de ' + j.email + ' eliminada' + (j.files ? ' (y ' + j.files + ' fotos o documentos)' : '') + '.');
+      } catch (e) { alert('No se pudo eliminar: ' + e.message); }
+      loadUsers();
     });
 
     function render() {
