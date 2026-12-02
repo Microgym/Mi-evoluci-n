@@ -164,10 +164,6 @@
 <div class="mh23-day-group" id="mh23-day-habits" hidden aria-hidden="true"></div>
 <div class="mh23-day-group" id="mh23-day-summary"><h3>📋 Resumen del día</h3></div>
 <div class="mh23-day-group" id="mh23-day-nutrition"><h3>🍽️ Orientación nutricional</h3></div>
-<div class="mh23-day-group" id="mh43-workout-today">
-  <h3>🏋️ Entrenamiento realizado hoy</h3>
-  <div class="mh43-workout-card" aria-live="polite"><strong id="mh43-workout-type">Sin entrenamiento registrado</strong><p id="mh43-workout-detail">Aquí aparecerá el tipo de ejercicio que hayas registrado hoy.</p></div>
-</div>
 <div class="mh23-day-group" id="mh43-milestones"><h3>🎯 Próximos hitos</h3></div>
 <div class="mh23-day-group" id="mh43-alerts"><h3>🔔 Alertas y señales</h3></div>
 <details id="mh42-fullpanel" class="mh42-fullpanel"><summary>📊 Panel completo y datos adicionales</summary><p class="mh42-full-hint">Las tarjetas originales se mantienen aquí, sin repetirlas en el inicio.</p><div id="mh42-legacy-host"></div></details>
@@ -18029,7 +18025,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
   const box=document.getElementById('mh50-day-routine');
   if(!box)return;
   box.replaceChildren();
-  const title=document.createElement('h3');title.textContent='🏋️ Mi entrenamiento de hoy';box.appendChild(title);
+  const title=document.createElement('h3');title.textContent='🏋️ Próximo entrenamiento';box.appendChild(title);
   if(typeof db==='undefined' || typeof ensureRoutines!=='function'){
    const p=document.createElement('p');p.textContent='El entrenamiento estará disponible al cargar tus datos.';box.appendChild(p);return;
   }
