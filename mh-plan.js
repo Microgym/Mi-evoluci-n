@@ -101,7 +101,7 @@
     box.hidden = false; items = {};
     const fecha = todayIso(), info = dayInfo(plan, fecha);
     const has = (tipo, item) => mealDishes(fecha, tipo).some(d => isFromPlan(d, item));
-    let html = `<h3>🍽️ Hoy toca <span class="mhp-sub">· semana ${info.week} · ${info.dayName}</span></h3>`;
+    let html = `<div class="mhp-head"><h3>🍽️ Hoy toca <span class="mhp-sub">· semana ${info.week} · ${info.dayName}</span></h3><button type="button" class="set-add mhp-shop-open">🛒 Lista de la compra</button></div>`;
     if (plan.preEntreno) {
       const pe = plan.preEntreno, done = has(pe.tipo || 'desayuno', pe);
       html += `<div class="mhp-slot"><div class="mhp-label">🍌 Antes de entrenar <span class="mhp-note">${esc(pe.cuando || '')}</span></div>${rowItem(pe.tipo || 'desayuno', pe, { done })}</div>`;
@@ -128,11 +128,192 @@
     box.querySelectorAll('details.mhp-opts').forEach((d, i) => { if (openOpts[i]) d.open = true; });
   }
   document.addEventListener('click', ev => {
+    if (ev.target.closest && ev.target.closest('.mhp-shop-open')) { openShop(); return; }
     const b = ev.target.closest && ev.target.closest('.mhp-btn');
     if (!b) return;
     const ref = items[b.dataset.mhp]; if (!ref) return;
     if (b.dataset.act === 'add') register(ref.tipo, ref.item); else unregister(ref.tipo, ref.item);
   });
+
+
+  /* =====================================================================
+   * LISTA DE LA COMPRA SEMANAL
+   * ===================================================================== */
+  const SHOP_KEY = 'micro-health-shopping-v1';
+  const SECTIONS = [
+    ['carne', '🥩 Carne'], ['pescado', '🐟 Pescado y marisco'], ['fruta_verdura', '🥦 Fruta y verdura'],
+    ['lacteos', '🥚 Lácteos y huevos'], ['pan', '🍞 Pan'], ['despensa', '🥫 Despensa y conservas'],
+    ['congelados', '❄️ Congelados'], ['otros', '🛒 Otros'], ['basicos', '🧂 Revisa si te queda']
+  ];
+  const OPT_SLOTS = [['desayuno', 'Desayuno'], ['almuerzo', 'Media mañana'], ['merienda', 'Merienda']];
+  const isoAdd = (iso, n) => new Date(Date.parse(iso + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+  const mondayOf = iso => isoAdd(iso, -((new Date(Date.parse(iso + 'T12:00:00Z')).getUTCDay() + 6) % 7));
+  const fmtDate = iso => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+  const isFuera = it => !!(it && (it.fuera || /^comida fuera/i.test(it.texto || '')));
+  const planHasIng = plan => Object.values(plan.menus).some(m => Object.values(m).some(d => Array.isArray(d.comida.ing) || Array.isArray(d.cena.ing)));
+  function loadShop() { try { return JSON.parse(localStorage.getItem(SHOP_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function saveShop(st) {
+    const keys = Object.keys(st).sort(); while (keys.length > 6) delete st[keys.shift()];
+    localStorage.setItem(SHOP_KEY, JSON.stringify(st));
+  }
+  function proposeCounts(plan) {
+    const from = isoAdd(todayIso(), -28), out = {};
+    const hist = (tipo, list) => {
+      const c = {}; list.forEach(o => c[o.id] = 0);
+      for (const m of Object.values(db.meals || {})) {
+        if (!m || m.tipo !== tipo || !(m.fecha >= from)) continue;
+        for (const d of (m.dishes || [])) { const o = list.find(o => d.source === 'plan' && String(d.text || '').trim() === o.texto); if (o) c[o.id]++; }
+      }
+      return c;
+    };
+    for (const [tipo] of OPT_SLOTS) {
+      const list = plan.opciones[tipo] || []; if (!list.length) continue;
+      const h = hist(tipo, list), total = Object.values(h).reduce((a, b) => a + b, 0), res = {};
+      if (total) {
+        const raw = list.map(o => ({ id: o.id, v: 7 * h[o.id] / total }));
+        raw.forEach(r => res[r.id] = Math.floor(r.v));
+        let left = 7 - Object.values(res).reduce((a, b) => a + b, 0);
+        raw.sort((a, b) => (b.v % 1) - (a.v % 1)).forEach(r => { if (left > 0) { res[r.id]++; left--; } });
+      } else {
+        list.forEach(o => res[o.id] = 0);
+        const def = list.find(o => !/m[aá]ximo/i.test(o.nota || '')) || list[0];
+        res[def.id] = 7;
+      }
+      out[tipo] = res;
+    }
+    if (plan.preEntreno) {
+      let n = 0;
+      for (const m of Object.values(db.meals || {})) if (m && m.fecha >= from) n += (m.dishes || []).filter(d => d.source === 'plan' && String(d.text || '').trim() === plan.preEntreno.texto).length;
+      out.pre = n ? Math.min(7, Math.round(n / 4)) : 4;
+    }
+    return out;
+  }
+  function buildList(plan, monday, counts) {
+    const agg = new Map();
+    const add = (ing, times) => {
+      for (const x of ing || []) {
+        if (!x || !x.n) continue;
+        const sec = SECTIONS.some(s => s[0] === x.s) ? x.s : 'otros';
+        const key = sec + '|' + x.n.toLowerCase() + '|' + (x.u || '');
+        const cur = agg.get(key) || { key, n: x.n, u: x.u || null, s: sec, q: 0 };
+        if (x.q != null && Number.isFinite(Number(x.q))) cur.q += Number(x.q) * times;
+        agg.set(key, cur);
+      }
+    };
+    for (let i = 0; i < 7; i++) {
+      const info = dayInfo(plan, isoAdd(monday, i));
+      if (!isFuera(info.menu.comida)) add(info.menu.comida.ing, 1);
+      add(info.menu.cena.ing, 1);
+    }
+    for (const [tipo] of OPT_SLOTS) for (const o of plan.opciones[tipo] || []) { const n = (counts[tipo] || {})[o.id] || 0; if (n) add(o.ing, n); }
+    if (plan.preEntreno && counts.pre) add(plan.preEntreno.ing, counts.pre);
+    return [...agg.values()];
+  }
+  function fmtQty(it) {
+    if (it.s === 'basicos' || !it.q) return '';
+    const nf = (v, d) => v.toLocaleString('es-ES', { maximumFractionDigits: d });
+    if (it.u === 'g') return it.q >= 1000 ? nf(Math.round(it.q / 100) / 10, 1) + ' kg' : nf(it.q < 100 ? Math.round(it.q / 5) * 5 : Math.round(it.q / 10) * 10, 0) + ' g';
+    if (it.u === 'ml') return it.q >= 1000 ? nf(Math.round(it.q / 100) / 10, 1) + ' l' : Math.round(it.q / 10) * 10 + ' ml';
+    if (it.u === 'lata') { const n = Math.ceil(it.q); return n + (n === 1 ? ' lata' : ' latas'); }
+    if (it.u === 'ud') { const n = Math.ceil(it.q); return n + (n === 1 ? ' ud.' : ' uds.'); }
+    return nf(it.q, 1) + (it.u ? ' ' + it.u : '');
+  }
+  function shopText(plan, monday, items) {
+    const lines = ['🛒 Lista de la compra · semana del ' + fmtDate(monday) + ' al ' + fmtDate(isoAdd(monday, 6)), ''];
+    for (const [sec, label] of SECTIONS) {
+      const l = items.filter(i => i.s === sec).sort((a, b) => a.n.localeCompare(b.n, 'es')); if (!l.length) continue;
+      lines.push(label.replace(/^\S+\s/, '').toUpperCase());
+      l.forEach(i => lines.push('- ' + i.n + (fmtQty(i) ? ': ' + fmtQty(i) : '')));
+      lines.push('');
+    }
+    return lines.join('\n').trim();
+  }
+  let shopState = null;   // {monday}
+  function openShop() {
+    const plan = getPlan(); if (!plan) return;
+    const thisMon = mondayOf(todayIso());
+    shopState = shopState || { monday: thisMon };
+    let ov = document.getElementById('mhpShop');
+    if (!ov) {
+      ov = document.createElement('div'); ov.id = 'mhpShop'; ov.className = 'mhp-shop';
+      ov.addEventListener('click', ev => {
+        if (ev.target === ov || ev.target.closest('.mhp-shop-close')) { ov.remove(); return; }
+        const wk = ev.target.closest('[data-week]'); if (wk) { shopState.monday = wk.dataset.week; renderShop(); return; }
+        const st = ev.target.closest('[data-step]');
+        if (st) {
+          const all = loadShop(), w = all[shopState.monday] || {}; w.counts = w.counts || proposeCounts(plan);
+          const [tipo, id, delta] = st.dataset.step.split('|'), d = Number(delta);
+          if (tipo === 'pre') w.counts.pre = Math.max(0, Math.min(7, (w.counts.pre || 0) + d));
+          else { w.counts[tipo] = w.counts[tipo] || {}; w.counts[tipo][id] = Math.max(0, Math.min(7, (w.counts[tipo][id] || 0) + d)); }
+          all[shopState.monday] = w; saveShop(all); renderShop(); return;
+        }
+        if (ev.target.closest('[data-reset]')) { const all = loadShop(); const w = all[shopState.monday] || {}; w.counts = proposeCounts(plan); all[shopState.monday] = w; saveShop(all); renderShop(); return; }
+        if (ev.target.closest('[data-share]')) { shareShop(); return; }
+      });
+      ov.addEventListener('change', ev => {
+        const cb = ev.target.closest('input[data-item]'); if (!cb) return;
+        const all = loadShop(), w = all[shopState.monday] || {}; const set = new Set(w.checked || []);
+        cb.checked ? set.add(cb.dataset.item) : set.delete(cb.dataset.item); w.checked = [...set];
+        all[shopState.monday] = w; saveShop(all);
+        cb.closest('.mhp-shop-item').classList.toggle('is-checked', cb.checked);
+      });
+      document.body.appendChild(ov);
+    }
+    renderShop();
+  }
+  function currentShop() {
+    const plan = getPlan(), all = loadShop(), w = all[shopState.monday] || {};
+    const counts = w.counts || proposeCounts(plan);
+    return { plan, counts, checked: new Set(w.checked || []), items: buildList(plan, shopState.monday, counts) };
+  }
+  function renderShop() {
+    const ov = document.getElementById('mhpShop'); if (!ov) return;
+    const { plan, counts, checked, items } = currentShop();
+    const thisMon = mondayOf(todayIso()), nextMon = isoAdd(thisMon, 7), m = shopState.monday;
+    const wkLabel = mon => 'semana ' + dayInfo(plan, mon).week + ' · ' + fmtDate(mon) + '–' + fmtDate(isoAdd(mon, 6));
+    let h = `<div class="mhp-shop-panel" role="dialog" aria-label="Lista de la compra">
+      <div class="mhp-shop-top"><h3>🛒 Lista de la compra</h3><button type="button" class="mhp-shop-close" aria-label="Cerrar">✕</button></div>
+      <div class="mhp-shop-weeks">
+        <button type="button" data-week="${thisMon}" class="${m === thisMon ? 'is-on' : ''}">Esta semana<small>${wkLabel(thisMon)}</small></button>
+        <button type="button" data-week="${nextMon}" class="${m === nextMon ? 'is-on' : ''}">Próxima<small>${wkLabel(nextMon)}</small></button>
+      </div>`;
+    if (!planHasIng(plan)) {
+      h += `<p class="mhp-shop-empty">Tu plan no incluye los ingredientes de cada plato. Vuelve a importarlo (desde el PDF o el archivo .json actualizado) para poder generar la lista.</p></div>`;
+      ov.innerHTML = h; return;
+    }
+    const fuera = []; for (let i = 0; i < 7; i++) { const inf = dayInfo(plan, isoAdd(m, i)); if (isFuera(inf.menu.comida)) fuera.push(inf.dayName); }
+    h += `<details class="mhp-shop-opts"><summary>Desayunos, medias mañanas y meriendas <span>(propuesta según lo que sueles tomar)</span></summary>`;
+    const step = (key, n) => `<span class="mhp-step"><button type="button" data-step="${key}|-1">−</button><b>${n}</b><button type="button" data-step="${key}|1">+</button></span>`;
+    for (const [tipo, label] of OPT_SLOTS) {
+      const list = plan.opciones[tipo] || []; if (!list.length) continue;
+      const c = counts[tipo] || {}, tot = list.reduce((a, o) => a + (c[o.id] || 0), 0);
+      h += `<div class="mhp-shop-slot"><div class="mhp-label">${label} <span class="mhp-note">· ${tot} de 7 días</span></div>`;
+      list.forEach(o => { h += `<div class="mhp-shop-opt"><span>${esc(o.texto.length > 90 ? o.texto.slice(0, 88) + '…' : o.texto)}</span>${step(tipo + '|' + o.id, c[o.id] || 0)}</div>`; });
+      h += `</div>`;
+    }
+    if (plan.preEntreno) h += `<div class="mhp-shop-slot"><div class="mhp-label">Antes de entrenar</div><div class="mhp-shop-opt"><span>${esc(plan.preEntreno.texto)} <span class="mhp-note">· días de entreno</span></span>${step('pre|pre', counts.pre || 0)}</div></div>`;
+    h += `<button type="button" class="set-add" data-reset>Volver a la propuesta</button></details>`;
+    if (fuera.length) h += `<p class="mhp-note">No se cuenta la comida del ${fuera.join(' ni la del ')}: es «comida fuera».</p>`;
+    for (const [sec, label] of SECTIONS) {
+      const l = items.filter(i => i.s === sec).sort((a, b) => a.n.localeCompare(b.n, 'es')); if (!l.length) continue;
+      h += `<div class="mhp-shop-sec"><h4>${label}</h4>`;
+      l.forEach(i => { const on = checked.has(i.key); h += `<label class="mhp-shop-item${on ? ' is-checked' : ''}"><input type="checkbox" data-item="${esc(i.key)}"${on ? ' checked' : ''}><span class="mhp-shop-name">${esc(i.n)}</span><span class="mhp-shop-q">${esc(fmtQty(i))}</span></label>`; });
+      h += `</div>`;
+    }
+    h += `<p class="mhp-foot">Cantidades en crudo para una persona, sumadas de los platos de la semana y redondeadas.</p>
+      <div class="mhp-shop-actions"><button type="button" class="primary-small" data-share>Compartir lista</button></div></div>`;
+    const keepOpen = ov.querySelector('details.mhp-shop-opts') && ov.querySelector('details.mhp-shop-opts').open;
+    const sc = ov.querySelector('.mhp-shop-panel') ? ov.querySelector('.mhp-shop-panel').scrollTop : 0;
+    ov.innerHTML = h;
+    if (keepOpen) ov.querySelector('details.mhp-shop-opts').open = true;
+    ov.querySelector('.mhp-shop-panel').scrollTop = sc;
+  }
+  async function shareShop() {
+    const { plan, items } = currentShop(), text = shopText(plan, shopState.monday, items);
+    try { if (navigator.share) { await navigator.share({ title: 'Lista de la compra', text }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(text); alert('Lista copiada. Pégala donde quieras (WhatsApp, Notas…).'); }
+    catch (e) { prompt('Copia la lista:', text); }
+  }
 
   /* ---- Datos → Plan nutricional (importar / quitar) ---- */
   function injectDataPanel() {
@@ -225,7 +406,36 @@
       .mhp-opts summary{cursor:pointer;font-size:13.5px;padding:4px 0;opacity:.85}
       .mhp-foot{font-size:11.5px;opacity:.6;margin:8px 0 0}
       .mhp-data-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
-      .mhp-import{cursor:pointer;display:inline-block}`;
+      .mhp-import{cursor:pointer;display:inline-block}
+      .mhp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+      .mhp-shop-open{padding:6px 12px}
+      .mhp-shop{position:fixed;inset:0;z-index:9000;background:rgba(15,23,42,.45);display:flex;align-items:flex-end;justify-content:center}
+      @media (min-width:700px){.mhp-shop{align-items:center}}
+      .mhp-shop-panel{background:#fff;color:#0b2f3a;width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));box-shadow:0 -10px 30px rgba(0,0,0,.15)}
+      @media (min-width:700px){.mhp-shop-panel{border-radius:18px}}
+      .mhp-shop-top{display:flex;justify-content:space-between;align-items:center}
+      .mhp-shop-top h3{margin:0}
+      .mhp-shop-close{border:0;background:#eef4f2;border-radius:50%;width:34px;height:34px;font-size:16px;cursor:pointer}
+      .mhp-shop-weeks{display:flex;gap:8px;margin:12px 0}
+      .mhp-shop-weeks button{flex:1;border:1px solid #c9e4da;background:#f3faf7;border-radius:12px;padding:8px;font-weight:700;cursor:pointer;color:inherit}
+      .mhp-shop-weeks button small{display:block;font-weight:400;font-size:11.5px;opacity:.7;margin-top:2px}
+      .mhp-shop-weeks button.is-on{background:#0f5f57;color:#fff;border-color:#0f5f57}
+      .mhp-shop-opts{border:1px solid #e3ece8;border-radius:12px;padding:8px 10px;margin-bottom:10px}
+      .mhp-shop-opts summary{cursor:pointer;font-weight:700;font-size:14px}
+      .mhp-shop-opts summary span{font-weight:400;font-size:12px;opacity:.65}
+      .mhp-shop-slot{padding:6px 0;border-top:1px solid #eef2f1}
+      .mhp-shop-opt{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;padding:3px 0}
+      .mhp-step{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto}
+      .mhp-step button{width:28px;height:28px;border-radius:8px;border:1px solid #c9e4da;background:#f3faf7;font-size:16px;cursor:pointer;color:inherit}
+      .mhp-step b{min-width:14px;text-align:center}
+      .mhp-shop-sec h4{margin:14px 0 4px;font-size:14px}
+      .mhp-shop-item{display:flex;align-items:center;gap:10px;padding:7px 2px;border-bottom:1px solid #f0f3f2;font-size:14.5px;cursor:pointer}
+      .mhp-shop-item input{width:20px;height:20px;flex:0 0 auto}
+      .mhp-shop-name{flex:1}
+      .mhp-shop-q{font-weight:700;white-space:nowrap}
+      .mhp-shop-item.is-checked .mhp-shop-name,.mhp-shop-item.is-checked .mhp-shop-q{text-decoration:line-through;opacity:.45}
+      .mhp-shop-actions{display:flex;gap:8px;margin-top:12px}
+      .mhp-shop-empty{font-size:14px}`;
     document.head.appendChild(st);
   }
 
