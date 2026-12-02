@@ -1033,7 +1033,9 @@
       .mh2-acc-note{font-size:12.5px;opacity:.7;line-height:1.4}
       .mh2-pass{display:grid;gap:8px;padding:10px;border:1px solid rgba(127,127,127,.25);border-radius:12px}
       .mh2-pass input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid rgba(127,127,127,.35);font-size:16px}
-      .mh2-pass-msg{font-size:13px}`;
+      .mh2-pass-msg{font-size:13px}
+      .mh2-inv-out{display:grid;gap:8px;padding:10px;border-radius:10px;background:#f3faf7;border:1px solid #c9e4da;font-size:13.5px;line-height:1.4}
+      .mh2-inv-link{font-size:12px;word-break:break-all;opacity:.75}`;
     document.head.appendChild(style);
 
     const old = document.getElementById('syncConfig');
@@ -1056,6 +1058,14 @@
           <button type="button" class="primary-small" id="mh2SyncNow">Sincronizar ahora</button>
           <button type="button" class="set-add" id="mh2PassToggle">Cambiar contraseña</button>
           <button type="button" class="set-add" id="mh2Logout">Cerrar sesión</button>
+          <button type="button" class="set-add" id="mh2InvToggle" hidden>👋 Invitar a un amigo</button>
+        </div>
+        <div class="mh2-pass" id="mh2InvBox" hidden>
+          <div class="mh2-acc-note">Escribe el correo de tu amigo. Se crea su cuenta y te doy un enlace para mandárselo por WhatsApp; al abrirlo elegirá su contraseña. Si el correo ya tiene cuenta, el enlace le sirve para poner una contraseña nueva.</div>
+          <input type="email" id="mh2InvEmail" placeholder="correo@ejemplo.com" autocomplete="off" inputmode="email">
+          <button type="button" class="primary-small" id="mh2InvGo">Crear enlace</button>
+          <div class="mh2-pass-msg" id="mh2InvMsg"></div>
+          <div class="mh2-inv-out" id="mh2InvOut" hidden></div>
         </div>
         <div class="mh2-pass" id="mh2PassBox" hidden>
           <input type="password" id="mh2P1" placeholder="Contraseña nueva (mínimo 8 caracteres)" autocomplete="new-password">
@@ -1095,6 +1105,47 @@
       alert('Liberados ' + ((before - storageUsage().used) / 1e6).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' MB.');
     });
     panel.querySelector('#mh2Logout').addEventListener('click', () => { if (confirm('¿Cerrar sesión en este dispositivo?')) logout(); });
+
+    /* ---- invitar amigos (solo el administrador; lo decide el Worker) ---- */
+    const aiBase = () => (typeof window.getAiBackendUrl === 'function' ? window.getAiBackendUrl() : (typeof getAiBackendUrl === 'function' ? getAiBackendUrl() : 'https://mi-evolucion-foof-ai.miguel-ferrer.workers.dev'));
+    const adminPost = async (path, body) => {
+      const r = await fetch(aiBase().replace(/\/$/, '') + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || ('Error ' + r.status));
+      return j;
+    };
+    let adminChecked = false;
+    panel.addEventListener('toggle', () => {
+      if (!panel.open || adminChecked) return; adminChecked = true;
+      adminPost('/admin/whoami').then(j => { if (j && j.admin) panel.querySelector('#mh2InvToggle').hidden = false; }).catch(() => { adminChecked = false; });
+    });
+    const invBox = panel.querySelector('#mh2InvBox'), invMsg = panel.querySelector('#mh2InvMsg'), invOut = panel.querySelector('#mh2InvOut');
+    panel.querySelector('#mh2InvToggle').addEventListener('click', () => { invBox.hidden = !invBox.hidden; invMsg.textContent = ''; });
+    panel.querySelector('#mh2InvGo').addEventListener('click', async () => {
+      const email = panel.querySelector('#mh2InvEmail').value.trim();
+      invOut.hidden = true; invMsg.style.color = '#b91c1c';
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { invMsg.textContent = 'Escribe un correo válido.'; return; }
+      const go = panel.querySelector('#mh2InvGo'); go.disabled = true; invMsg.style.color = ''; invMsg.textContent = 'Creando…';
+      try {
+        const j = await adminPost('/admin/invite', { email });
+        const link = absUrl(CFG.loginPage) + '?inv=' + encodeURIComponent(j.token) + '&t=' + (j.kind === 'recovery' ? 'recovery' : 'invite') + '&e=' + encodeURIComponent(j.email);
+        const text = j.kind === 'recovery'
+          ? 'Hola! Aquí tienes el enlace para poner una contraseña nueva en MicroHealth:\n' + link + '\n\nTu usuario sigue siendo tu correo: ' + j.email
+          : 'Hola! Te invito a MicroHealth, la app con la que llevo comidas, entrenos y salud con un coach de IA.\n\n1) Abre este enlace y pulsa «Crear mi contraseña»:\n' + link + '\n\n2) Tu usuario es tu correo: ' + j.email + '\n3) En el iPhone, desde Safari: Compartir → «Añadir a pantalla de inicio».\n\nTus datos son solo tuyos: nadie más los ve.';
+        invMsg.textContent = '';
+        invOut.innerHTML = '<b>' + (j.kind === 'recovery' ? 'Ese correo ya tenía cuenta: este enlace le sirve para poner una contraseña nueva.' : 'Cuenta creada para ' + escHtml(j.email) + '.') + '</b>'
+          + '<div>Mándale el enlace ya: caduca pronto y solo sirve una vez. Si caduca, vuelve a crear otro con el mismo correo.</div>'
+          + '<div class="mh2-inv-link">' + escHtml(link) + '</div>'
+          + '<div class="mh2-acc-actions"><a class="primary-small" id="mh2InvWa" target="_blank" rel="noopener" style="text-decoration:none;display:inline-block">Enviar por WhatsApp</a><button type="button" class="set-add" id="mh2InvCopy">Copiar mensaje</button></div>';
+        invOut.querySelector('#mh2InvWa').href = 'https://wa.me/?text=' + encodeURIComponent(text);
+        invOut.querySelector('#mh2InvCopy').addEventListener('click', async () => {
+          try { await navigator.clipboard.writeText(text); invMsg.style.color = '#15803d'; invMsg.textContent = 'Mensaje copiado.'; }
+          catch (e) { prompt('Copia el mensaje:', text); }
+        });
+        invOut.hidden = false;
+      } catch (e) { invMsg.style.color = '#b91c1c'; invMsg.textContent = e.message; }
+      finally { go.disabled = false; }
+    });
 
     function render() {
       const dot = document.getElementById('mh2Dot'), st = document.getElementById('mh2State'), last = document.getElementById('mh2Last');

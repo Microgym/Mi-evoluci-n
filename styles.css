@@ -2986,3 +2986,10 @@ body.mh65-golf-launch:not(.mh66-golf-fields) #golfFields.golf-round-playing #gol
 #mh153-bp .mh153-record p{margin:5px 0;font-size:13px}
 #mh153-bp .mh153-record button{font-size:12px;padding:7px 10px;margin:3px}
 #mh153-message{font-size:13px;font-weight:650;min-height:18px}
+
+/* v8.2 · iPhone: la barra de abajo no debe moverse al desplazar la pantalla.
+   «clip» recorta lo que se sale por los lados sin convertir la página en una caja con scroll propio,
+   y se evita el rebote vertical que arrastraba la barra. */
+@supports (overflow:clip){html,body{overflow-x:clip !important}}
+html,body{overscroll-behavior-y:none}
+#mh23-tabs{will-change:transform;-webkit-backface-visibility:hidden;backface-visibility:hidden}

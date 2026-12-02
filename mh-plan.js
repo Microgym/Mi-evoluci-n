@@ -89,6 +89,7 @@
       <button type="button" class="${done ? 'set-add' : 'primary-small'} mhp-btn" data-mhp="${id}" data-act="${done ? 'del' : 'add'}">${done ? 'Quitar' : 'Registrar'}</button>
     </div>`;
   }
+  let dayOpen = false;   // «Hoy toca» empieza plegado cada vez que se abre la app
   function paint() {
     let box = document.getElementById('mhPlanDay');
     const anchor = document.getElementById('mh47-day-appointment');
@@ -102,7 +103,10 @@
     box.hidden = false; items = {};
     const fecha = todayIso(), info = dayInfo(plan, fecha);
     const has = (tipo, item) => mealDishes(fecha, tipo).some(d => isFromPlan(d, item));
-    let html = `<div class="mhp-head"><h3>🍽️ Hoy toca <span class="mhp-sub">· semana ${info.week} · ${info.dayName}</span></h3><div class="mhp-head-btns"><button type="button" class="set-add mhp-plan-open">📖 Ver plan</button><button type="button" class="set-add mhp-shop-open">🛒 Compra</button></div></div>`;
+    const short = t => { t = String(t || ''); return t.length > 42 ? t.slice(0, 40).trim() + '…' : t; };
+    let html = `<button type="button" class="mhp-toggle" aria-expanded="${dayOpen}"><span class="mhp-chev">${dayOpen ? '▾' : '▸'}</span><h3>🍽️ Hoy toca <span class="mhp-sub">· semana ${info.week} · ${info.dayName}</span></h3></button>
+      <div class="mhp-peek"${dayOpen ? ' hidden' : ''}><div>🍽️ ${esc(short(info.menu.comida.texto))}</div><div>🌙 ${esc(short(info.menu.cena.texto))}</div></div>
+      <div class="mhp-body"${dayOpen ? '' : ' hidden'}><div class="mhp-head-btns mhp-head-btns2"><button type="button" class="set-add mhp-plan-open">📖 Ver plan</button><button type="button" class="set-add mhp-shop-open">🛒 Compra</button></div>`;
     if (plan.preEntreno) {
       const pe = plan.preEntreno, done = has(pe.tipo || 'desayuno', pe);
       html += `<div class="mhp-slot"><div class="mhp-label">🍌 Antes de entrenar <span class="mhp-note">${esc(pe.cuando || '')}</span></div>${rowItem(pe.tipo || 'desayuno', pe, { done })}</div>`;
@@ -127,12 +131,18 @@
       }
       html += `<div class="mhp-slot"><div class="mhp-label">${s.icon} ${s.label}</div>${block}</div>`;
     }
-    html += `<p class="mhp-foot">Las calorías y proteínas son aproximadas, calculadas con las raciones del plan. Si cambias algo, edítalo después en Comidas.</p>`;
+    html += `<p class="mhp-foot">Las calorías y proteínas son aproximadas, calculadas con las raciones del plan. Si cambias algo, edítalo después en Comidas.</p></div>`;
     const openOpts = [...box.querySelectorAll('details.mhp-opts')].map(d => d.open);
     box.innerHTML = html;
     box.querySelectorAll('details.mhp-opts').forEach((d, i) => { if (openOpts[i]) d.open = true; });
   }
   document.addEventListener('click', ev => {
+    const tg = ev.target.closest && ev.target.closest('#mhPlanDay .mhp-toggle');
+    if (tg) {
+      dayOpen = !dayOpen; const box = document.getElementById('mhPlanDay');
+      tg.setAttribute('aria-expanded', dayOpen); tg.querySelector('.mhp-chev').textContent = dayOpen ? '▾' : '▸';
+      box.querySelector('.mhp-body').hidden = !dayOpen; box.querySelector('.mhp-peek').hidden = dayOpen; return;
+    }
     if (ev.target.closest && ev.target.closest('.mhp-shop-open')) { openShop(); return; }
     if (ev.target.closest && ev.target.closest('.mhp-plan-open')) { openPlan('semana'); return; }
     const ab = ev.target.closest && ev.target.closest('.mhp-alt-btn'); if (ab) { openAlt(ab.dataset.alt); return; }
@@ -915,6 +925,12 @@
       .mhp-hist-btns{display:flex;gap:6px;flex:0 0 auto}.mhp-hist-btns button{padding:6px 12px}
       .mhp-shop-empty{font-size:14px}
       .mhp-head-btns{display:flex;gap:6px;flex-wrap:wrap}
+      .mhp-toggle{display:flex;align-items:center;gap:8px;width:100%;background:none;border:0;padding:0;margin:0;text-align:left;cursor:pointer;color:inherit;font:inherit}
+      .mhp-toggle h3{margin:0}
+      .mhp-chev{font-size:14px;opacity:.6;width:12px}
+      .mhp-peek{font-size:13px;opacity:.75;margin:6px 0 0 20px;line-height:1.45}
+      .mhp-peek div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .mhp-head-btns2{margin:10px 0 4px}
       .mhp-alt-btn{border:0;background:none;color:#0f5f57;font-weight:700;font-size:12.5px;padding:4px 0;cursor:pointer}
       .mhp-alt-item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid #f0f3f2;font-size:14px}
       .mhp-alt-item small{display:block;font-size:12px;opacity:.68;margin-top:2px;line-height:1.35}

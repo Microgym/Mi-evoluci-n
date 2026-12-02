@@ -69,6 +69,14 @@
     <div class="msg" id="forgotMsg"></div>
   </form>
 
+  <section id="vInvite" hidden>
+    <h2 id="invTitle">Te han invitado a MicroHealth</h2>
+    <p id="invText">Pulsa el botón para activar tu cuenta y elegir tu contraseña.</p>
+    <p id="invEmail" style="font-weight:700"></p>
+    <button type="button" id="invBtn">Crear mi contraseña</button>
+    <div class="msg" id="invMsg"></div>
+  </section>
+
   <form id="vSetPass" hidden>
     <h2 id="setPassTitle">Elige tu contraseña</h2>
     <p id="setPassText">Será la que uses para entrar en MicroHealth desde cualquier dispositivo.</p>
@@ -107,7 +115,7 @@
 <script>
 (function(){
   const $ = id => document.getElementById(id);
-  const views = ['vLoading','vLogin','vForgot','vSetPass','vLegacy','vChoose','vError'];
+  const views = ['vLoading','vLogin','vInvite','vForgot','vSetPass','vLegacy','vChoose','vError'];
   function show(id){ views.forEach(v => $(v).hidden = v !== id); }
   function loading(t){ $('loadingText').textContent = t || 'Cargando…'; show('vLoading'); }
   function msg(id, text, kind){ const el = $(id); el.textContent = text || ''; el.className = 'msg' + (text ? ' show ' + (kind || 'err') : ''); }
@@ -197,6 +205,27 @@
 
   $('retryBtn').onclick = () => location.reload();
 
+  /* Enlace de invitación o de contraseña nueva creado por el administrador.
+     Se activa solo al pulsar el botón, para que la vista previa de WhatsApp no lo gaste. */
+  function showInvite(){
+    const type = params.get('t') === 'recovery' ? 'recovery' : 'invite';
+    if (type === 'recovery') { $('invTitle').textContent = 'Contraseña nueva'; $('invText').textContent = 'Pulsa el botón para elegir una contraseña nueva para tu cuenta.'; $('invBtn').textContent = 'Elegir contraseña nueva'; }
+    $('invEmail').textContent = params.get('e') || '';
+    show('vInvite');
+    $('invBtn').onclick = async () => {
+      const b = $('invBtn'), label = b.textContent; busy(b, true, 'Comprobando…'); msg('invMsg', '');
+      try {
+        const r = await fetch(MH2.CFG.url + '/auth/v1/verify', { method: 'POST', headers: { apikey: MH2.CFG.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ type, token_hash: params.get('inv') }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.access_token) throw new Error(r.status === 403 || /expired|invalid/i.test(JSON.stringify(j)) ? 'El enlace ha caducado o ya se usó. Pide a quien te invitó que te mande otro.' : (j.msg || j.error_description || 'No se pudo activar el enlace.'));
+        const h = new URLSearchParams({ access_token: j.access_token, refresh_token: j.refresh_token || '', expires_in: String(j.expires_in || 3600), expires_at: String(j.expires_at || ''), token_type: 'bearer', type });
+        await MH2.sessionFromLink('#' + h.toString());
+        history.replaceState(null, '', location.pathname);
+        showSetPassword(type);
+      } catch (e) { msg('invMsg', e.message); busy(b, false, label); }
+    };
+  }
+
   async function main(){
     if (/access_token|error_code|error=/.test(location.hash)) {
       try {
@@ -208,6 +237,7 @@
         return showLogin(e.message);
       }
     }
+    if (params.get('inv')) return showInvite();
     if (MH2.readSession()) return afterAuth();
     if (params.get('expired')) return showLogin('Tu sesión ha caducado. Vuelve a entrar.');
     if (params.get('out')) return showLogin('Has cerrado sesión.', 'ok');
