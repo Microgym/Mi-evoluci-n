@@ -153,7 +153,7 @@
   const planHasIng = plan => Object.values(plan.menus).some(m => Object.values(m).some(d => Array.isArray(d.comida.ing) || Array.isArray(d.cena.ing)));
   function loadShop() { try { return JSON.parse(localStorage.getItem(SHOP_KEY) || '{}') || {}; } catch (e) { return {}; } }
   function saveShop(st) {
-    const keys = Object.keys(st).sort(); while (keys.length > 6) delete st[keys.shift()];
+    const keys = Object.keys(st).sort(); while (keys.length > 12) delete st[keys.shift()];
     localStorage.setItem(SHOP_KEY, JSON.stringify(st));
   }
   function proposeCounts(plan) {
@@ -238,7 +238,7 @@
       ov = document.createElement('div'); ov.id = 'mhpShop'; ov.className = 'mhp-shop';
       ov.addEventListener('click', ev => {
         if (ev.target === ov || ev.target.closest('.mhp-shop-close')) { ov.remove(); return; }
-        const wk = ev.target.closest('[data-week]'); if (wk) { shopState.monday = wk.dataset.week; renderShop(); return; }
+        const wk = ev.target.closest('[data-week]'); if (wk) { shopState.monday = wk.dataset.week; shopState.view = 'list'; renderShop(); return; }
         const st = ev.target.closest('[data-step]');
         if (st) {
           const all = loadShop(), w = all[shopState.monday] || {}; w.counts = w.counts || proposeCounts(plan);
@@ -249,6 +249,9 @@
         }
         if (ev.target.closest('[data-reset]')) { const all = loadShop(); const w = all[shopState.monday] || {}; w.counts = proposeCounts(plan); all[shopState.monday] = w; saveShop(all); renderShop(); return; }
         if (ev.target.closest('[data-share]')) { shareShop(); return; }
+        const pdf = ev.target.closest('[data-pdf]'); if (pdf) { printShop(pdf.dataset.pdf || shopState.monday); return; }
+        if (ev.target.closest('[data-history]')) { shopState.view = 'history'; renderShop(); return; }
+        const open = ev.target.closest('[data-open]'); if (open) { shopState.monday = open.dataset.open; shopState.view = 'list'; renderShop(); return; }
       });
       ov.addEventListener('change', ev => {
         const cb = ev.target.closest('input[data-item]'); if (!cb) return;
@@ -261,22 +264,61 @@
     }
     renderShop();
   }
-  function currentShop() {
-    const plan = getPlan(), all = loadShop(), w = all[shopState.monday] || {};
-    const counts = w.counts || proposeCounts(plan);
-    return { plan, counts, checked: new Set(w.checked || []), items: buildList(plan, shopState.monday, counts) };
+  const snapItems = items => items.map(i => [i.n, i.q ? Math.round(i.q * 10) / 10 : 0, i.u, i.s]);
+  const unsnap = arr => (arr || []).map(([n, q, u, s]) => ({ key: s + '|' + String(n).toLowerCase() + '|' + (u || ''), n, q, u, s }));
+  const isPast = mon => mon < mondayOf(todayIso());
+  function weekData(mon) {
+    const plan = getPlan(), all = loadShop(), w = all[mon] || {};
+    const counts = w.counts || (plan ? proposeCounts(plan) : {});
+    let items;
+    if (isPast(mon) && w.snap) items = unsnap(w.snap);
+    else if (plan && planHasIng(plan)) items = buildList(plan, mon, counts);
+    else items = unsnap(w.snap);
+    return { plan, counts, checked: new Set(w.checked || []), items, past: isPast(mon) };
+  }
+  function currentShop() { return weekData(shopState.monday); }
+  function storeSnap(mon, items) {
+    if (isPast(mon) || !items.length) return;
+    const all = loadShop(), w = all[mon] || {}, snap = snapItems(items);
+    if (JSON.stringify(w.snap) === JSON.stringify(snap)) return;
+    w.snap = snap; all[mon] = w; saveShop(all);
+  }
+  function renderHistory(ov, thisMon) {
+    const all = loadShop();
+    const weeks = Object.keys(all).filter(k => all[k] && (all[k].snap || all[k].checked)).sort().reverse();
+    let h = `<div class="mhp-shop-panel" role="dialog" aria-label="Historial de listas">
+      <div class="mhp-shop-top"><h3>🗂️ Historial de listas</h3><button type="button" class="mhp-shop-close" aria-label="Cerrar">✕</button></div>
+      <button type="button" class="set-add mhp-shop-back" data-week="${thisMon}">← Volver a la lista de esta semana</button>`;
+    if (!weeks.length) h += `<p class="mhp-shop-empty">Aún no hay listas guardadas. Cada lista que abras se guarda aquí durante 12 semanas.</p>`;
+    weeks.forEach(mon => {
+      const w = all[mon], total = (w.snap || []).length, done = (w.checked || []).length;
+      const tag = mon === thisMon ? ' · esta semana' : (mon > thisMon ? ' · próxima' : '');
+      h += `<div class="mhp-hist-row"><div><b>Semana del ${fmtDate(mon)} al ${fmtDate(isoAdd(mon, 6))}</b>${tag}<div class="mhp-note">${total ? done + ' de ' + total + ' productos tachados' : 'Sin productos guardados'}</div></div>
+        <div class="mhp-hist-btns"><button type="button" class="set-add" data-open="${mon}">Ver</button><button type="button" class="set-add" data-pdf="${mon}">PDF</button></div></div>`;
+    });
+    h += `</div>`;
+    ov.innerHTML = h;
   }
   function renderShop() {
     const ov = document.getElementById('mhpShop'); if (!ov) return;
-    const { plan, counts, checked, items } = currentShop();
     const thisMon = mondayOf(todayIso()), nextMon = isoAdd(thisMon, 7), m = shopState.monday;
+    if (shopState.view === 'history') return renderHistory(ov, thisMon);
+    const { plan, counts, checked, items, past } = currentShop();
+    if (!past) storeSnap(m, items);
     const wkLabel = mon => 'semana ' + dayInfo(plan, mon).week + ' · ' + fmtDate(mon) + '–' + fmtDate(isoAdd(mon, 6));
     let h = `<div class="mhp-shop-panel" role="dialog" aria-label="Lista de la compra">
       <div class="mhp-shop-top"><h3>🛒 Lista de la compra</h3><button type="button" class="mhp-shop-close" aria-label="Cerrar">✕</button></div>
       <div class="mhp-shop-weeks">
         <button type="button" data-week="${thisMon}" class="${m === thisMon ? 'is-on' : ''}">Esta semana<small>${wkLabel(thisMon)}</small></button>
         <button type="button" data-week="${nextMon}" class="${m === nextMon ? 'is-on' : ''}">Próxima<small>${wkLabel(nextMon)}</small></button>
-      </div>`;
+      </div>
+      <button type="button" class="set-add mhp-shop-hist" data-history>🗂️ Historial de listas</button>`;
+    if (past) {
+      h += `<p class="mhp-shop-pastnote">Lista guardada de la semana del <b>${fmtDate(m)} al ${fmtDate(isoAdd(m, 6))}</b>.</p>`;
+      if (!items.length) h += `<p class="mhp-shop-empty">No hay productos guardados de esa semana.</p>`;
+      h += sectionsHtml(items, checked) + `<div class="mhp-shop-actions"><button type="button" class="primary-small" data-pdf>Descargar PDF</button><button type="button" class="set-add" data-share>Compartir lista</button></div></div>`;
+      ov.innerHTML = h; return;
+    }
     if (!planHasIng(plan)) {
       h += `<p class="mhp-shop-empty">Tu plan no incluye los ingredientes de cada plato. Vuelve a importarlo (desde el PDF o el archivo .json actualizado) para poder generar la lista.</p></div>`;
       ov.innerHTML = h; return;
@@ -294,19 +336,51 @@
     if (plan.preEntreno) h += `<div class="mhp-shop-slot"><div class="mhp-label">Antes de entrenar</div><div class="mhp-shop-opt"><span>${esc(plan.preEntreno.texto)} <span class="mhp-note">· días de entreno</span></span>${step('pre|pre', counts.pre || 0)}</div></div>`;
     h += `<button type="button" class="set-add" data-reset>Volver a la propuesta</button></details>`;
     if (fuera.length) h += `<p class="mhp-note">No se cuenta la comida del ${fuera.join(' ni la del ')}: es «comida fuera».</p>`;
+    h += sectionsHtml(items, checked);
+    h += `<p class="mhp-foot">Cantidades en crudo para una persona, sumadas de los platos de la semana y redondeadas.</p>
+      <div class="mhp-shop-actions"><button type="button" class="primary-small" data-pdf>Descargar PDF</button><button type="button" class="set-add" data-share>Compartir lista</button></div></div>`;
+    const keepOpen = ov.querySelector('details.mhp-shop-opts') && ov.querySelector('details.mhp-shop-opts').open;
+    const sc = ov.querySelector('.mhp-shop-panel') ? ov.querySelector('.mhp-shop-panel').scrollTop : 0;
+    ov.innerHTML = h;
+    if (keepOpen) ov.querySelector('details.mhp-shop-opts').open = true;
+    ov.querySelector('.mhp-shop-panel').scrollTop = sc;
+  }
+  function sectionsHtml(items, checked) {
+    let h = '';
     for (const [sec, label] of SECTIONS) {
       const l = items.filter(i => i.s === sec).sort((a, b) => a.n.localeCompare(b.n, 'es')); if (!l.length) continue;
       h += `<div class="mhp-shop-sec"><h4>${label}</h4>`;
       l.forEach(i => { const on = checked.has(i.key); h += `<label class="mhp-shop-item${on ? ' is-checked' : ''}"><input type="checkbox" data-item="${esc(i.key)}"${on ? ' checked' : ''}><span class="mhp-shop-name">${esc(i.n)}</span><span class="mhp-shop-q">${esc(fmtQty(i))}</span></label>`; });
       h += `</div>`;
     }
-    h += `<p class="mhp-foot">Cantidades en crudo para una persona, sumadas de los platos de la semana y redondeadas.</p>
-      <div class="mhp-shop-actions"><button type="button" class="primary-small" data-share>Compartir lista</button></div></div>`;
-    const keepOpen = ov.querySelector('details.mhp-shop-opts') && ov.querySelector('details.mhp-shop-opts').open;
-    const sc = ov.querySelector('.mhp-shop-panel') ? ov.querySelector('.mhp-shop-panel').scrollTop : 0;
-    ov.innerHTML = h;
-    if (keepOpen) ov.querySelector('details.mhp-shop-opts').open = true;
-    ov.querySelector('.mhp-shop-panel').scrollTop = sc;
+    return h;
+  }
+  function printShop(mon) {
+    const win = window.open('', '_blank');
+    if (!win) { alert('El navegador ha bloqueado la ventana del PDF. Permite las ventanas emergentes para esta página y vuelve a intentarlo.'); return; }
+    const { plan, checked, items } = weekData(mon);
+    let body = '';
+    for (const [sec, label] of SECTIONS) {
+      const l = items.filter(i => i.s === sec).sort((a, b) => a.n.localeCompare(b.n, 'es')); if (!l.length) continue;
+      body += `<h2>${esc(label.replace(/^\S+\s/, ''))}</h2><table>` + l.map(i => `<tr class="${checked.has(i.key) ? 'done' : ''}"><td class="box">${checked.has(i.key) ? '☑' : '☐'}</td><td>${esc(i.n)}</td><td class="q">${esc(fmtQty(i))}</td></tr>`).join('') + `</table>`;
+    }
+    const title = 'Lista de la compra · semana del ' + fmtDate(mon) + ' al ' + fmtDate(isoAdd(mon, 6));
+    win.document.open();
+    win.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · MicroHealth</title>
+      <style>body{font:14px/1.4 Arial,Helvetica,sans-serif;color:#17322e;margin:24px;max-width:720px}
+      .banner{display:flex;justify-content:space-between;align-items:baseline;border-bottom:3px solid #0f5f57;padding-bottom:8px;margin-bottom:6px}
+      .banner b{font-size:20px;color:#0f5f57}h1{font-size:17px;margin:10px 0 2px}.sub{color:#5b6f6b;font-size:12px;margin-bottom:8px}
+      h2{font-size:14px;margin:16px 0 4px;color:#0f5f57;border-bottom:1px solid #d6e6e0;padding-bottom:3px;break-after:avoid}
+      table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px solid #eef3f1}td.box{width:22px;font-size:16px}td.q{text-align:right;font-weight:700;white-space:nowrap}
+      tr.done td:not(.box){text-decoration:line-through;color:#98a8a4}
+      .actions{margin:18px 0;text-align:center}.actions button{padding:12px 22px;border:0;border-radius:10px;background:#0f5f57;color:#fff;font-weight:700;font-size:15px;margin:4px}
+      .foot{color:#7a8b87;font-size:11px;margin-top:14px}@media print{.actions{display:none}body{margin:12mm}}</style></head>
+      <body><div class="banner"><b>MicroHealth</b><span>${esc(plan ? plan.nombre || '' : '')}</span></div>
+      <h1>${esc(title)}</h1><div class="sub">Cantidades en crudo para una persona.</div>
+      <div class="actions"><button onclick="window.print()">Imprimir / Guardar como PDF</button><button onclick="window.close()">Cerrar</button></div>
+      ${body || '<p>No hay productos en esta lista.</p>'}
+      <p class="foot">Generado el ${esc(new Date().toLocaleDateString('es-ES'))} con MicroHealth.</p></body></html>`);
+    win.document.close();
   }
   async function shareShop() {
     const { plan, items } = currentShop(), text = shopText(plan, shopState.monday, items);
@@ -434,7 +508,12 @@
       .mhp-shop-name{flex:1}
       .mhp-shop-q{font-weight:700;white-space:nowrap}
       .mhp-shop-item.is-checked .mhp-shop-name,.mhp-shop-item.is-checked .mhp-shop-q{text-decoration:line-through;opacity:.45}
-      .mhp-shop-actions{display:flex;gap:8px;margin-top:12px}
+      .mhp-shop-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+      .mhp-shop-hist{width:100%;margin:0 0 10px;padding:8px}
+      .mhp-shop-back{margin:10px 0}
+      .mhp-shop-pastnote{font-size:13px;background:#fff7e6;border:1px solid #f1dcae;border-radius:10px;padding:8px 10px}
+      .mhp-hist-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 2px;border-bottom:1px solid #eef2f1;font-size:14px}
+      .mhp-hist-btns{display:flex;gap:6px;flex:0 0 auto}.mhp-hist-btns button{padding:6px 12px}
       .mhp-shop-empty{font-size:14px}`;
     document.head.appendChild(st);
   }
