@@ -549,7 +549,7 @@
 
 <div class="card">
   <div class="mock-card-head"><div class="mock-card-title"><span class="mh-i progress"><svg viewBox="0 0 24 24"><path d="M4 19V5"></path><path d="M4 19h16"></path><path d="m7 15 4-4 3 2 4-5"></path></svg></span><div><h2>Estado corporal actual</h2><p>Tu última medición · referencia actual e histórica</p></div></div></div>
-  <p class="muted">Tus mediciones históricas de la hoja <b>peso casa</b> se han incorporado a estos indicadores.</p>
+  <p class="muted mh-legacy-only">Tus mediciones históricas de la hoja <b>peso casa</b> se han incorporado a estos indicadores.</p>
   <p class="muted">Cada indicador muestra la referencia actual y, si el perfil es masculino y existe un corte comparable, la clasificación histórica v22.2.61. Los umbrales históricos son informativos y no sustituyen las referencias actuales. En las métricas de báscula BIA, la tendencia es más útil que un valor aislado.</p>
   <div id="bodyStatusGrid" class="body-status-grid"></div>
 </div>
@@ -1490,7 +1490,7 @@ const HISTORICO_PESO_EXCEL=SEED;
   });
 });
 
-if(db.profile && db.profile.nombre==='Miguel' && (!db.profile.alturaCm || Number(db.profile.alturaCm)<=0)){
+if(window.MH2_LEGACY_DEFAULTS && db.profile && db.profile.nombre==='Miguel' && (!db.profile.alturaCm || Number(db.profile.alturaCm)<=0)){
   db.profile.alturaCm=184;
 }
 if(db.profile && db.profile.pesoObjetivo==null && String(db.profile.segundoControl||'').includes('88–89')){
@@ -8024,6 +8024,13 @@ function golfConfig(){
  }
  if(!cfg.courses||typeof cfg.courses!=='object')cfg.courses={};
  if(!Number.isFinite(Number(cfg.handicap)))cfg.handicap=28;
+ // v8.4 · El Club de Golf Escorpión viene de serie solo en la cuenta original;
+ // en las demás se quita salvo que ya se haya jugado una partida en él.
+ if(cfg.escorpionDeleted===undefined && !window.MH2_LEGACY_DEFAULTS){
+   let played=false;
+   try{const copy=Object.assign({},db);delete copy.golfConfig;played=/escorpion/i.test(JSON.stringify(copy));}catch(e){}
+   cfg.escorpionDeleted=!played;
+ }
  return cfg;
 }
 function golfCourseMap(){
@@ -11749,21 +11756,39 @@ function migrateGymFicha4(){
   }
 }
 
+/* v8.4 · Las rutinas predefinidas (Sesión 18, Sesiones Impares/Pares, Spinning y las 4 fichas del gimnasio)
+   son solo de la cuenta original. Las cuentas nuevas empiezan sin rutinas. */
+function removeSeedRoutinesForNewAccounts(){
+ if(db.seedRoutinesCleaned)return;
+ const seedIds=new Set([SESSION18.id,NUEVA_RUTINA_1.id,SESIONES_PARES.id,RUTINA_SPINNING.id,GYM_FICHA_3.id,GYM_FICHA_4.id,...GYM_FICHAS_12.map(r=>r.id)].map(String));
+ const used=new Set((db.rutinaSesiones||[]).map(x=>String(x&&x.rutinaId||'')));
+ if(db.rutinaActiva&&db.rutinaActiva.id)used.add(String(db.rutinaActiva.id));
+ const before=(db.rutinas||[]).length;
+ db.rutinas=(db.rutinas||[]).filter(r=>!(seedIds.has(String(r&&r.id||''))&&!used.has(String(r.id))));
+ if(db.nextRoutineId&&!db.rutinas.some(r=>String(r.id)===String(db.nextRoutineId)))db.nextRoutineId=null;
+ db.seedRoutinesCleaned=true;
+ if(db.rutinas.length!==before){try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}}
+}
 function ensureRoutines(){
+ const legacy=!!window.MH2_LEGACY_DEFAULTS;
  if(!db.rutinas){
-   db.rutinas=[JSON.parse(JSON.stringify(SESSION18))];
+   db.rutinas=legacy?[JSON.parse(JSON.stringify(SESSION18))]:[];
  }
- migrateNuevaRutina1();
- migrateNuevaRutina1Images();
- migrateSesionesPares();
- migrateSpinningRotation();
+ if(legacy){
+   migrateNuevaRutina1();
+   migrateNuevaRutina1Images();
+   migrateSesionesPares();
+   migrateSpinningRotation();
+ }else removeSeedRoutinesForNewAccounts();
  migrateRoutineCategories();
  migrateRoutineWeeklyGoals();
  migrateExerciseComments();
   migrateExerciseIdentity();
+ if(legacy){
   migrateGymFichas12();
   migrateGymFicha3();
- migrateGymFicha4();
+  migrateGymFicha4();
+ }
   (db.rutinas||[]).forEach(r=>(r.ejercicios||[]).forEach(ex=>{
    if(ex.tipo==='cardio'&&!ex.cardioActividad)ex.cardioActividad=cardioActivityForExercise(ex);
  }));

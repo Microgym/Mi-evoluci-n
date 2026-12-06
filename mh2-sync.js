@@ -896,6 +896,11 @@
     let legacyDefaults = false;
     try { legacyDefaults = !!JSON.parse(rget(ctx.ns + ACCOUNT_KEY) || '{}').legacyDefaults; } catch (e) { }
     window.MH2_LEGACY_DEFAULTS = legacyDefaults;
+    try {
+      document.documentElement.classList.toggle('mh2-legacy', legacyDefaults);
+      const st = document.createElement('style'); st.textContent = 'html:not(.mh2-legacy) .mh-legacy-only{display:none !important}';
+      (document.head || document.documentElement).appendChild(st);
+    } catch (e) { }
     window.MH2_DEFAULT_GYM = legacyDefaults ? 'Gimnasio Atalanta' : 'Gimnasio';
     window.MH2_DEFAULT_GYMS = legacyDefaults ? ['Gimnasio Atalanta', 'La Calderona', 'Casa'] : ['Gimnasio', 'Casa'];
     installStoragePatch();
