@@ -1035,3 +1035,238 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
   window.MHPlan = { paint, getPlan, dayInfo, openPlan, openAlt };
 })();
+
+/* ===================================================================
+ * Mi día más corto: «Orientación nutricional», «Próximos hitos» y
+ * «Alertas y señales» salen plegadas, con una línea de resumen.
+ * Se despliegan tocando el título. Cada vez que se abre la app vuelven a salir plegadas.
+ * =================================================================== */
+(function () {
+  const FOLD = [
+    { id: 'mh23-day-nutrition', peek: g => { const a = g.querySelector('.nutrition-guidance-action'); return a ? a.textContent.replace(/\s+/g, ' ').replace(/^\s*Siguiente paso\s*/i, '') : ''; } },
+    { id: 'mh43-milestones' },
+    { id: 'mh43-alerts' }
+  ];
+  const open = {};   // solo durante esta sesión
+  const firstLine = (g, h3) => {
+    const title = (h3.textContent || '').replace(/[▸▾]/g, '').replace(/^[^A-Za-zÁÉÍÓÚáéíóúÑñ]+/, '').trim().toLowerCase();
+    const bits = [];
+    for (const c of g.children) {
+      if (c === h3 || c.classList.contains('mhf-peek')) continue;
+      c.querySelectorAll('*').forEach(e => {
+        if (e.children.length || /^(SCRIPT|STYLE|BUTTON|svg)$/i.test(e.tagName)) return;
+        const t = (e.textContent || '').trim();
+        if (t && t.length > 3 && t.toLowerCase() !== title) bits.push(t);
+      });
+      if (!c.children.length) { const t = (c.textContent || '').trim(); if (t && t.toLowerCase() !== title) bits.push(t); }
+    }
+    return bits[0] || '';
+  };
+  function setup() {
+    for (const f of FOLD) {
+      const g = document.getElementById(f.id); if (!g) continue;
+      const h3 = g.querySelector(':scope > h3'); if (!h3) continue;
+      if (!g.dataset.mhfold) {
+        g.dataset.mhfold = '1';
+        h3.classList.add('mhf-h');
+        h3.setAttribute('role', 'button'); h3.setAttribute('tabindex', '0');
+        const chev = document.createElement('span'); chev.className = 'mhf-chev'; h3.insertBefore(chev, h3.firstChild);
+        const peek = document.createElement('div'); peek.className = 'mhf-peek'; h3.after(peek);
+        const toggle = () => { open[f.id] = !open[f.id]; apply(); };
+        h3.addEventListener('click', toggle);
+        h3.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(); } });
+      }
+    }
+    apply();
+  }
+  function apply() {
+    for (const f of FOLD) {
+      const g = document.getElementById(f.id); if (!g || !g.dataset.mhfold) continue;
+      const h3 = g.querySelector(':scope > h3'), peek = g.querySelector(':scope > .mhf-peek'), chev = h3 && h3.querySelector('.mhf-chev');
+      const isOpen = !!open[f.id];
+      g.classList.toggle('mhf-closed', !isOpen);
+      if (h3) h3.setAttribute('aria-expanded', isOpen);
+      if (chev && chev.textContent !== (isOpen ? '▾' : '▸')) chev.textContent = isOpen ? '▾' : '▸';
+      if (peek && !isOpen) {
+        let t = '';
+        try { t = (f.peek && f.peek(g)) || ''; } catch (e) { }
+        if (!t) t = firstLine(g, h3);
+        t = t.replace(/\s+/g, ' ').trim();
+        const v = t ? (t.length > 110 ? t.slice(0, 108).trim() + '…' : t) : 'Toca para ver';
+        if (peek.textContent !== v) peek.textContent = v;
+      }
+    }
+  }
+  const css = document.createElement('style');
+  css.textContent = `
+    .mhf-h{cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;display:flex;align-items:center;gap:8px}
+    .mhf-chev{font-size:14px;opacity:.6;width:12px;flex:0 0 12px}
+    .mhf-peek{font-size:13px;opacity:.72;margin:2px 0 4px 20px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+    ${FOLD.map(f => `#${f.id}#${f.id}.mhf-closed > :not(h3):not(.mhf-peek)`).join(',')}{display:none !important}
+    ${FOLD.map(f => `#${f.id}#${f.id}:not(.mhf-closed) > .mhf-peek`).join(',')}{display:none !important}`;
+  const boot = () => {
+    document.head.appendChild(css);
+    setup();
+    // el contenido se rellena y se actualiza después: se recoloca y se refresca el resumen
+    let t = null;
+    const later = () => { clearTimeout(t); t = setTimeout(setup, 250); };
+    const md = document.getElementById('miDia');
+    const mine = n => n && n.nodeType === 1 ? (n.classList.contains('mhf-peek') || n.classList.contains('mhf-chev')) : (n && n.parentElement && mine(n.parentElement));
+    if (md) new MutationObserver(ms => { if (ms.some(m => !mine(m.target))) later(); }).observe(md, { childList: true, subtree: true, characterData: true });
+    setTimeout(setup, 1500); setTimeout(setup, 4000);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+
+/* ===================================================================
+ * Botones rápidos en Mi día: 💧 agua · ⚖️ peso · ⭐ favorito · 🏋️ rutina
+ * =================================================================== */
+(function () {
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ok = () => typeof db !== 'undefined' && db && typeof KEY !== 'undefined';
+  const todayISO = () => (typeof today === 'function' ? today() : new Date().toISOString().slice(0, 10));
+  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { } };
+  const refresh = () => {
+    try { if (typeof updateWaterDisplay === 'function') updateWaterDisplay(); } catch (e) { }
+    try { if (typeof smartHomeStatus === 'function') smartHomeStatus(); } catch (e) { }
+    try { if (typeof render === 'function') render(); } catch (e) { }
+    paintRow();
+  };
+  const liters = ml => (ml / 1000).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' L';
+  const waterToday = () => Number((db.waterDaily || {})[todayISO()]) || 0;
+
+  /* aviso breve con «Deshacer» */
+  let toastT = null;
+  function toast(msg, undo) {
+    let t = document.getElementById('mhqToast');
+    if (!t) { t = document.createElement('div'); t.id = 'mhqToast'; document.body.appendChild(t); }
+    t.innerHTML = `<span>${msg}</span>${undo ? '<button type="button">Deshacer</button>' : ''}`;
+    t.classList.add('on');
+    if (undo) t.querySelector('button').onclick = () => { undo(); t.classList.remove('on'); };
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 4000);
+  }
+
+  function addWaterNow(ml) {
+    if (!ok()) return;
+    const d = todayISO();
+    if (!db.waterDaily || typeof db.waterDaily !== 'object') db.waterDaily = {};
+    const before = Number(db.waterDaily[d]) || 0;
+    db.waterDaily[d] = Math.round(before + ml);
+    persist(); refresh();
+    const goal = Number(db.waterGoalMl) || 2000;
+    toast(`💧 Agua de hoy: <b>${liters(db.waterDaily[d])}</b> de ${liters(goal)}`, () => { db.waterDaily[d] = before; persist(); refresh(); });
+  }
+
+  function openWeight() {
+    if (typeof goSection === 'function') goSection('peso');
+    const det = document.querySelector('#peso details'); if (det) det.open = true;
+    const f = document.getElementById('pFecha'); if (f && typeof fechaES === 'function') f.value = fechaES(todayISO());
+    const p = document.getElementById('pPeso');
+    if (p) { p.focus({ preventScroll: true }); setTimeout(() => p.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); }
+  }
+
+  const mealByHour = () => { const h = new Date().getHours() + new Date().getMinutes() / 60; return h < 10.5 ? 'desayuno' : h < 12.5 ? 'almuerzo' : h < 16.5 ? 'comida' : h < 20 ? 'merienda' : 'cena'; };
+  const TIPOS = [['desayuno', 'Desayuno'], ['almuerzo', 'Media mañana'], ['comida', 'Comida'], ['merienda', 'Merienda'], ['cena', 'Cena']];
+  let favTipo = null;
+  function openFavs() {
+    if (!ok()) return;
+    favTipo = mealByHour();
+    let ov = document.getElementById('mhqFav');
+    if (!ov) {
+      ov = document.createElement('div'); ov.id = 'mhqFav'; ov.className = 'mhp-shop';
+      ov.addEventListener('click', ev => {
+        if (ev.target === ov || ev.target.closest('.mhp-shop-close')) { ov.remove(); return; }
+        const t = ev.target.closest('[data-qtipo]'); if (t) { favTipo = t.dataset.qtipo; drawFavs(); return; }
+        const go = ev.target.closest('[data-qgo]'); if (go) { ov.remove(); if (typeof goSection === 'function') goSection('comidas'); return; }
+        const b = ev.target.closest('[data-qfav]'); if (b) { useFav(b.dataset.qfav); ov.remove(); }
+      });
+      document.body.appendChild(ov);
+    }
+    drawFavs();
+  }
+  function drawFavs() {
+    const ov = document.getElementById('mhqFav'); if (!ov) return;
+    const favs = (db.mealFavorites || []).slice();
+    const label = f => (typeof favoriteMealLabel === 'function' ? favoriteMealLabel(f) : '') || f.nombre || f.desc || 'Favorito';
+    ov.innerHTML = `<div class="mhp-shop-panel" role="dialog" aria-label="Añadir un favorito">
+      <div class="mhp-shop-top"><h3>⭐ Añadir un favorito</h3><button type="button" class="mhp-shop-close" aria-label="Cerrar">✕</button></div>
+      <div class="mhq-tipos">${TIPOS.map(([k, l]) => `<button type="button" data-qtipo="${k}" class="${k === favTipo ? 'is-on' : ''}">${l}</button>`).join('')}</div>
+      ${favs.length ? favs.map(f => `<div class="mhp-alt-item"><div><b>${esc(label(f))}</b><small>${Math.round(Number(f.kcal) || 0)} kcal · ${Math.round(Number(f.prot) || 0)} g proteína</small></div><button type="button" class="primary-small" data-qfav="${esc(f.id)}">Añadir</button></div>`).join('')
+        : `<p class="mhp-note">Aún no tienes favoritos. Cuando registres un plato en Comidas, pulsa <b>☆ Guardar como favorito</b> y aparecerá aquí.</p><div class="mhp-data-actions"><button type="button" class="set-add" data-qgo="1">Ir a Comidas</button></div>`}
+      <p class="mhp-foot">Se apunta hoy, en la comida que elijas arriba.</p></div>`;
+  }
+  function useFav(id) {
+    if (typeof useMealFavorite !== 'function') return;
+    const f = document.getElementById('cFecha'), prev = f ? f.value : null;
+    const fav = (db.mealFavorites || []).find(x => String(x.id) === String(id));
+    const key = typeof mealKey === 'function' ? mealKey(todayISO(), favTipo) : null;
+    const before = key && db.meals && db.meals[key] ? JSON.parse(JSON.stringify(db.meals[key])) : null;
+    try {
+      if (f && typeof fechaES === 'function') f.value = fechaES(todayISO());
+      useMealFavorite(id, favTipo);
+    } finally { if (f && prev != null) f.value = prev; }
+    refresh();
+    if (f && !f.value && typeof fechaES === 'function') f.value = prev || fechaES(todayISO());
+    const tl = (TIPOS.find(t => t[0] === favTipo) || [, ''])[1];
+    toast(`⭐ ${esc((fav && (fav.nombre || fav.desc)) || 'Favorito')} → <b>${tl}</b>`, key ? () => {
+      if (before) db.meals[key] = before; else delete db.meals[key];
+      persist(); try { if (typeof renderMeals === 'function') renderMeals(); } catch (e) { } refresh();
+    } : null);
+  }
+
+  function routineBtn() { return document.querySelector('#mh50-day-routine .mh50-actions button'); }
+  function startRoutine() {
+    const b = routineBtn();
+    if (b) { b.click(); return; }
+    if (typeof goSection === 'function') goSection('entreno');
+  }
+
+  function paintRow() {
+    const md = document.getElementById('miDia'); if (!md || !ok()) return;
+    let row = document.getElementById('mhqRow');
+    if (!row) {
+      row = document.createElement('div'); row.id = 'mhqRow'; row.className = 'mhq-row';
+      row.addEventListener('click', ev => {
+        const b = ev.target.closest('[data-q]'); if (!b) return;
+        const q = b.dataset.q;
+        if (q === 'water') addWaterNow(250);
+        else if (q === 'weight') openWeight();
+        else if (q === 'fav') openFavs();
+        else if (q === 'routine') startRoutine();
+      });
+    }
+    if (md.firstElementChild !== row) md.insertBefore(row, md.firstElementChild);
+    const rb = routineBtn(), rt = rb ? rb.textContent.trim() : '';
+    const rLabel = /continuar/i.test(rt) ? 'Continuar' : /iniciar/i.test(rt) ? 'Entrenar' : 'Rutinas';
+    const html = `
+      <button type="button" data-q="water"><span class="mhq-ico">💧</span><span><b>+250 ml</b><small>${liters(waterToday())}</small></span></button>
+      <button type="button" data-q="weight"><span class="mhq-ico">⚖️</span><span><b>Peso</b><small>Apuntar</small></span></button>
+      <button type="button" data-q="fav"><span class="mhq-ico">⭐</span><span><b>Favorito</b><small>Comida</small></span></button>
+      <button type="button" data-q="routine"><span class="mhq-ico">🏋️</span><span><b>${rLabel}</b><small>${rLabel === 'Rutinas' ? 'Ver' : 'Rutina'}</small></span></button>`;
+    if (row.dataset.h !== html) { row.innerHTML = html; row.dataset.h = html; }
+  }
+
+  const css = document.createElement('style');
+  css.textContent = `
+    .mhq-row{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 12px}
+    .mhq-row button{display:flex;flex-direction:column;align-items:center;gap:2px;border:1px solid #c9e4da;background:#fff;border-radius:14px;padding:9px 4px 8px;cursor:pointer;color:inherit;font:inherit;-webkit-tap-highlight-color:transparent;touch-action:manipulation;min-height:64px}
+    .mhq-row button:active{transform:scale(.96);background:#f3faf7}
+    .mhq-row b{display:block;font-size:13px;line-height:1.15;text-align:center}
+    .mhq-row small{display:block;font-size:11px;opacity:.65;text-align:center}
+    .mhq-ico{font-size:20px;line-height:1}
+    .mhq-tipos{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:none}
+    .mhq-tipos button{flex:0 0 auto;border:1px solid #c9e4da;background:#fff;border-radius:999px;padding:6px 11px;font:inherit;font-size:13px;cursor:pointer;color:inherit}
+    .mhq-tipos button.is-on{background:#0f5f57;border-color:#0f5f57;color:#fff;font-weight:700}
+    #mhqToast{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:99998;max-width:520px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;background:#16302c;color:#fff;border-radius:14px;padding:11px 14px;font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,.25);opacity:0;transform:translateY(10px);pointer-events:none;transition:opacity .2s,transform .2s}
+    #mhqToast.on{opacity:1;transform:none;pointer-events:auto}
+    #mhqToast button{border:0;background:none;color:#9be3cf;font:700 14px system-ui,sans-serif;padding:4px 2px;cursor:pointer}`;
+  const boot = () => {
+    document.head.appendChild(css);
+    paintRow();
+    setTimeout(paintRow, 1200); setTimeout(paintRow, 3500);
+    document.addEventListener('click', ev => { if (ev.target.closest && ev.target.closest('#mh23-tabs button')) setTimeout(paintRow, 150); });
+    setInterval(() => { if (document.visibilityState === 'visible') paintRow(); }, 30000);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+  window.MHQuick = { paintRow, addWaterNow, openFavs };
+})();
