@@ -1032,6 +1032,7 @@
       .mh2-acc-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
       .mh2-acc-note{font-size:12.5px;opacity:.7;line-height:1.4}
       .mh2-pass{display:grid;gap:8px;padding:10px;border:1px solid rgba(127,127,127,.25);border-radius:12px}
+      .mh2-pass[hidden],.mh2-inv-out[hidden],#mh2Account [hidden]{display:none !important}
       .mh2-pass input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid rgba(127,127,127,.35);font-size:16px}
       .mh2-pass-msg{font-size:13px}
       .mh2-inv-out{display:grid;gap:8px;padding:10px;border-radius:10px;background:#f3faf7;border:1px solid #c9e4da;font-size:13.5px;line-height:1.4}
@@ -1236,4 +1237,55 @@
     _dbg: () => ({ pushing: !!pushing, pushTimer: !!pushTimer, pushAgain, lastCheck }),
     syncFiles: () => syncFiles(), storageUsage: () => storageUsage(), filesState: () => Object.assign({ queue: fqueue.length }, filesState)
   };
+})();
+
+/* MicroHealth · app guardada en el móvil (abre al instante y sin cobertura) y teclado numérico */
+(function () {
+  const here = (document.currentScript && document.currentScript.src) || location.href;
+  /* 1) service worker */
+  if ('serviceWorker' in navigator && /^https?:/.test(location.protocol)) {
+    let shown = false;
+    const banner = () => {
+      if (shown || !document.body) return; shown = true;
+      const b = document.createElement('div');
+      b.id = 'mhUpdateBar';
+      b.setAttribute('role', 'status');
+      b.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:99999;display:flex;align-items:center;gap:10px;justify-content:space-between;background:#0f3b36;color:#fff;border-radius:14px;padding:10px 12px 10px 14px;font:600 14px/1.3 system-ui,-apple-system,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.25);max-width:520px;margin:0 auto';
+      b.innerHTML = '<span>✨ Hay una versión nueva de la app</span><span style="display:flex;gap:6px"><button type="button" data-a="go" style="border:0;border-radius:10px;padding:8px 12px;background:#fff;color:#0f3b36;font:700 13.5px system-ui,sans-serif">Actualizar</button><button type="button" data-a="x" aria-label="Más tarde" style="border:0;background:none;color:#fff;font-size:18px;padding:4px 6px">✕</button></span>';
+      b.addEventListener('click', ev => {
+        const a = ev.target.closest('[data-a]'); if (!a) return;
+        if (a.dataset.a === 'go') location.reload(); else b.remove();
+      });
+      document.body.appendChild(b);
+    };
+    navigator.serviceWorker.addEventListener('message', ev => {
+      if (ev.data && ev.data.type === 'mh-update') {
+        // no interrumpir mientras se escribe: se enseña en cuanto el campo pierde el foco
+        const show = () => { const f = document.activeElement; if (f && /INPUT|TEXTAREA|SELECT/.test(f.tagName)) { f.addEventListener('blur', () => setTimeout(banner, 300), { once: true }); } else banner(); };
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show); else show();
+      }
+    });
+    window.addEventListener('load', () => {
+      try { navigator.serviceWorker.register(new URL('sw.js', here).href).catch(() => { }); } catch (e) { }
+    });
+  }
+  /* 2) teclado numérico en todos los campos de números (también en los que crea la app al momento) */
+  const fix = el => {
+    if (el.hasAttribute('inputmode')) return;
+    if (el.min !== '' && Number(el.min) < 0) return;   // admite negativos: el teclado numérico del iPhone no tiene «−»
+    const st = el.getAttribute('step');
+    const n = st == null ? NaN : Number(st);
+    el.setAttribute('inputmode', (Number.isFinite(n) && n >= 1 && Number.isInteger(n)) ? 'numeric' : 'decimal');
+  };
+  const scan = root => { if (root && root.querySelectorAll) root.querySelectorAll('input[type="number"]:not([inputmode])').forEach(fix); };
+  const start = () => {
+    scan(document);
+    new MutationObserver(ms => {
+      for (const m of ms) for (const n of m.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        if (n.matches && n.matches('input[type="number"]')) fix(n); else scan(n);
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
