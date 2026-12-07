@@ -4,7 +4,7 @@
  *   si hay una versión nueva. Si la hay, se guarda y la app avisa «Hay una versión nueva».
  * - Supabase, el Worker de IA y cualquier otra web: NO pasan por aquí (siempre van a internet).
  */
-const CACHE = 'mh-app-v1';
+const CACHE = 'mh-app-v2';
 const CORE = ['./', './index.html', './login.html', './styles.css', './mh2-sync.js', './mh-plan.js', './mh-images.js'];
 
 self.addEventListener('install', ev => {
@@ -23,11 +23,27 @@ self.addEventListener('activate', ev => {
   })());
 });
 
-const sig = r => r ? (r.headers.get('etag') || r.headers.get('last-modified') || r.headers.get('content-length') || '') : '';
+// Huella del contenido: así solo avisa si el archivo ha cambiado de verdad
+// (las cabeceras de GitHub Pages pueden variar entre visitas aunque el archivo sea el mismo).
+async function hashOf(buf) {
+  const d = await crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(d).slice(0, 12)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function withHash(res) {
+  const buf = await res.arrayBuffer();
+  const h = await hashOf(buf);
+  const headers = new Headers(res.headers); headers.set('x-mh-hash', h);
+  return { h, res: new Response(buf, { status: res.status, statusText: res.statusText, headers }) };
+}
+async function storedHash(cached) {
+  if (!cached) return '';
+  return cached.headers.get('x-mh-hash') || hashOf(await cached.arrayBuffer());
+}
 const keyOf = req => { const u = new URL(req.url); u.search = ''; u.hash = ''; if (u.pathname.endsWith('/')) u.pathname += 'index.html'; return u.href; };
 const watched = p => /\.(html|js|css)$/.test(p);
 
 async function notify(path) {
+  // un solo aviso aunque cambien varios archivos a la vez
   const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   list.forEach(c => c.postMessage({ type: 'mh-update', path }));
 }
@@ -44,13 +60,14 @@ self.addEventListener('fetch', ev => {
   ev.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const cached = await cache.match(key);
+    const cachedCopy = cached ? cached.clone() : null;   // copia antes de entregar el original a la página
     const update = fetch(req, { cache: 'no-cache' }).then(async res => {
-      if (res && res.ok && res.type === 'basic') {
-        const changed = cached && sig(cached) !== sig(res);
-        await cache.put(key, res.clone());
-        if (changed && watched(new URL(key).pathname)) notify(new URL(key).pathname);
-      }
-      return res;
+      if (!(res && res.ok && res.type === 'basic')) return res;
+      const before = await storedHash(cachedCopy);
+      const fresh = await withHash(res);
+      if (fresh.h !== before) await cache.put(key, fresh.res.clone());
+      if (cached && before && fresh.h !== before && watched(new URL(key).pathname)) notify(new URL(key).pathname);
+      return fresh.res;
     }).catch(() => null);
     if (cached) { ev.waitUntil(update); return cached; }       // instantáneo desde el móvil
     const res = await update;                                   // primera vez: de internet
