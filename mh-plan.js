@@ -1119,7 +1119,8 @@
 })();
 
 /* ===================================================================
- * Botones rápidos en Mi día: 💧 agua · ⚖️ peso · ⭐ favorito · 🏋️ rutina
+ * Botones rápidos en Mi día: 🍽️ comida · ⚖️ peso · 🚶 pasos · 🏋️ rutina
+ * (las funciones de agua y favoritos se quedan por si se vuelven a usar)
  * =================================================================== */
 (function () {
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1214,6 +1215,19 @@
     } : null);
   }
 
+  function openMeal() {
+    if (typeof goSection === 'function') goSection('comidas');
+    if (typeof startMealRegistration === 'function') { try { startMealRegistration(null, todayISO()); return; } catch (e) { } }
+    const b = [...document.querySelectorAll('#comidas button')].find(x => /Registrar comida/.test(x.textContent)); if (b) b.click();
+  }
+  function openSteps() {
+    if (typeof window.mh23DayEditor === 'function') window.mh23DayEditor('steps');
+    else if (typeof goSection === 'function') goSection('miDia');
+    // el foco en el mismo toque, para que el iPhone abra el teclado numérico
+    const i = document.getElementById('dailyStepsInput');
+    if (i) i.focus({ preventScroll: true });
+    setTimeout(() => { const j = document.getElementById('dailyStepsInput'); if (j) { if (document.activeElement !== j) j.focus({ preventScroll: true }); j.scrollIntoView({ behavior: 'smooth', block: 'center' }); } }, 120);
+  }
   function routineBtn() { return document.querySelector('#mh50-day-routine .mh50-actions button'); }
   function startRoutine() {
     const b = routineBtn();
@@ -1230,6 +1244,8 @@
         const b = ev.target.closest('[data-q]'); if (!b) return;
         const q = b.dataset.q;
         if (q === 'water') addWaterNow(250);
+        else if (q === 'meal') openMeal();
+        else if (q === 'steps') openSteps();
         else if (q === 'weight') openWeight();
         else if (q === 'fav') openFavs();
         else if (q === 'routine') startRoutine();
@@ -1239,9 +1255,9 @@
     const rb = routineBtn(), rt = rb ? rb.textContent.trim() : '';
     const rLabel = /continuar/i.test(rt) ? 'Continuar' : /iniciar/i.test(rt) ? 'Entrenar' : 'Rutinas';
     const html = `
-      <button type="button" data-q="water"><span class="mhq-ico">💧</span><span><b>+250 ml</b><small>${liters(waterToday())}</small></span></button>
+      <button type="button" data-q="meal"><span class="mhq-ico">🍽️</span><span><b>Comida</b><small>Registrar</small></span></button>
       <button type="button" data-q="weight"><span class="mhq-ico">⚖️</span><span><b>Peso</b><small>Apuntar</small></span></button>
-      <button type="button" data-q="fav"><span class="mhq-ico">⭐</span><span><b>Favorito</b><small>Comida</small></span></button>
+      <button type="button" data-q="steps"><span class="mhq-ico">🚶</span><span><b>Pasos</b><small>Apuntar</small></span></button>
       <button type="button" data-q="routine"><span class="mhq-ico">🏋️</span><span><b>${rLabel}</b><small>${rLabel === 'Rutinas' ? 'Ver' : 'Rutina'}</small></span></button>`;
     if (row.dataset.h !== html) { row.innerHTML = html; row.dataset.h = html; }
   }
