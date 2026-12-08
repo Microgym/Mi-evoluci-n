@@ -3375,6 +3375,7 @@ function coachRoutineFindCatalogExercise(label){
   const catalog=EXERCISE_CATALOG||[];
   let match=catalog.find(x=>coachRoutineCleanName(x.name)===q);
   if(match)return match;
+  try{const fz=mhFuzzyCatalog(label); if(fz)return fz;}catch(e){}
   const aliases=[['press banca','press de banca'],['sentadilla','sentadillas'],['peso muerto rumano','peso muerto'],['dominadas','dominada'],['jalon al pecho','jalon'],['remo con polea','remo'],['plancha abdominal','plancha'],['curl biceps','curl'],['press militar','press de hombros'],['extension triceps','triceps']];
   const variants=[q,...aliases.filter(([x,y])=>q.includes(x)||q.includes(y)).flatMap(([x,y])=>[x,y])];
   match=catalog.find(x=>variants.some(v=>{const n=coachRoutineCleanName(x.name);return n.length>=5&&(v.includes(n)||n.includes(v))}));
@@ -3673,7 +3674,34 @@ function mh132ExactCatalog(label){
   const aliases={'cat camel':'cat camel','estiramiento de aductores tumbado':'estiramiento aductores tumbado','rotacion toracica en cuadrupedia':'rotacion toracica en cuadrupedia'};
   const wanted=aliases[clean]||clean;
   const exact=catalog.filter(x=>coachRoutineCleanName(x.name)===wanted);
-  return exact.length?exact[0]:null;
+  return exact.length?exact[0]:(typeof mhFuzzyCatalog==='function'?mhFuzzyCatalog(label):null);
+}
+// v9.6: el Coach a veces escribe el nombre con otras palabras («Puente de glúteos en el suelo»,
+// «Zancada hacia atrás sin carga», «Flexiones»). Se compara por palabras clave, sin relleno.
+const MH_FUZZY_STOP=new Set(['de','del','la','el','los','las','en','con','sin','a','al','y','hacia','sobre','para','por','un','una','suelo','carga','peso','corporal','material','lento','lenta','controlado','controlada','basico','basica','clasico','clasica','simple','suave','tu','cuerpo']);
+const MH_FUZZY_SYN=[[/\bmovilidad toracica\b/g,'rotacion toracica'],[/\bcuatro apoyos\b/g,'cuadrupedia'],[/\bpush ?ups?\b/g,'flexiones'],[/\bsquats?\b/g,'sentadilla'],[/\blunges?\b/g,'zancada'],[/\bglute bridge\b/g,'puente gluteo'],[/\bplank\b/g,'plancha'],[/\bside plank\b/g,'plancha lateral'],[/\bestocada\b/g,'zancada'],[/\bsuperman\b/g,'superman'],[/\babdominales?\b/g,'crunch'],[/\bapoyad[oa]s?\b/g,'rodillas'],[/\bmountain climbers?\b/g,'mountain climbers'],[/\bescalador(es)?\b/g,'mountain climbers']];
+function mhFuzzyTokens(name){
+  let t=coachRoutineCleanName(name).replace(/\(.*?\)/g,' ');
+  MH_FUZZY_SYN.forEach(([r,v])=>{t=t.replace(r,v);});
+  return [...new Set(t.split(/[^a-z0-9]+/).filter(w=>w&&!MH_FUZZY_STOP.has(w)).map(w=>w.length>4&&w.endsWith('es')&&!w.endsWith('ces')?w.slice(0,-2):w.length>3&&w.endsWith('s')?w.slice(0,-1):w))];
+}
+function mhFuzzyCatalog(label){
+  try{
+    const q=mhFuzzyTokens(label); if(!q.length)return null;
+    const catalog=(typeof visibleExerciseCatalog==='function'?visibleExerciseCatalog():EXERCISE_CATALOG)||[];
+    let best=null,bestScore=-1;
+    catalog.forEach((x,idx)=>{
+      const c=mhFuzzyTokens(x.name); if(!c.length)return;
+      const common=q.filter(w=>c.includes(w)).length;
+      const missQ=q.length-common, extraC=c.length-common;
+      // todas las palabras clave del Coach deben estar; se tolera 1 palabra extra en la ficha (o al revés, 1 de más del Coach)
+      let ok=(missQ===0&&extraC<=1)||(extraC===0&&missQ<=1&&common>=2);
+      if(!ok)return;
+      const score=common*10-missQ*4-extraC*3-idx*0.0001;
+      if(score>bestScore){bestScore=score;best=x;}
+    });
+    return best;
+  }catch(e){return null;}
 }
 async function coachCreateRoutineFromReply(createdAt){
   if(coachRoutineImportBusy)return;
@@ -4024,9 +4052,9 @@ async function sendAssistantMessage(){
   // va en el snapshot (campo catalogoPermitido, al principio) y aquí solo una instrucción corta.
   const catalogForCoach=noGearRoutine?gearCatalog:onlyCatalog?allowedCatalog:[];
   const catalogInstruction=noGearRoutine
-    ?' || RESTRICCIÓN DE MATERIAL: quiero ejercicios SIN MATERIAL (solo peso corporal; como mucho colchoneta, pared o silla). Nada de máquinas, poleas, mancuernas, barras, kettlebells, discos, bandas, comba ni pica. Usa preferentemente los '+catalogForCoach.length+' ejercicios de DATOS.catalogoPermitido.ejercicios, con su nombre literal. Si añades alguno que no esté, también debe hacerse sin material.'
+    ?' || RESTRICCIÓN DE MATERIAL: quiero ejercicios SIN MATERIAL (solo peso corporal; como mucho colchoneta, pared o silla). Nada de máquinas, poleas, mancuernas, barras, kettlebells, discos, bandas, comba ni pica. Elige entre los '+catalogForCoach.length+' ejercicios de DATOS.catalogoPermitido.ejercicios y COPIA el nombre EXACTO tal como aparece antes del primer «|» (sin añadir «sin carga», «en el suelo», plurales ni sinónimos), en lista numerada. Solo si de verdad falta algo, añade uno nuevo que se haga sin material y márcalo como (NUEVO).'
     :onlyCatalog
-    ?' || MODO SOLO CATÁLOGO: usa SOLO ejercicios de DATOS.catalogoPermitido.ejercicios (hay '+catalogForCoach.length+', formato «Nombre|zona|material»). Escribe el nombre literal, sin inventar nombres ni sustituir categorías, en lista numerada (1. Nombre, 2. Nombre); puedes explicar debajo de cada título. Hay de sobra: no digas que hay pocos salvo que de verdad no lleguen.'
+    ?' || MODO SOLO CATÁLOGO: usa SOLO ejercicios de DATOS.catalogoPermitido.ejercicios (hay '+catalogForCoach.length+', formato «Nombre|zona|material»). COPIA el nombre EXACTO tal como aparece antes del primer «|» (sin añadir palabras, plurales ni sinónimos), sin inventar nombres ni sustituir categorías, en lista numerada (1. Nombre, 2. Nombre); puedes explicar debajo de cada título. Hay de sobra: no digas que hay pocos salvo que de verdad no lleguen.'
     :'';
   const coachMessageWithCount=requestedExerciseCount
     ?'INSTRUCCIÓN OBLIGATORIA: incluye EXACTAMENTE '+requestedExerciseCount.count+' ejercicios '+(requestedExerciseCount.perDay?'POR DÍA':'EN TOTAL')+'; no agregues ejercicios adicionales, variantes ni calentamientos en la lista. '+coachMessage
