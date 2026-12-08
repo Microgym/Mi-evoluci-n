@@ -10184,7 +10184,7 @@ function addHomeWorkoutTemplate(templateId){
 }
 
 let routineDraft=null;
-let selectedZone='Todos';
+let selectedZone='Todos'; try{selectedRoutineType='';selectedRoutineNeed='';}catch(e){}
 
 const EXERCISE_REAL_IMAGE_OVERRIDES={
   lat_pulldown:MH_IMG.i92,
@@ -10257,7 +10257,7 @@ function newRoutineDraft(){
  if(builder)builder.style.display='block';
  if(title)title.textContent='Nueva rutina';
  if(notice)notice.style.display='none';
- selectedZone='Todos';
+ selectedZone='Todos'; try{selectedRoutineType='';selectedRoutineNeed='';}catch(e){}
  if(search)search.value='';
  setRoutineEditorAddMode(true);
  try{renderExerciseCatalog();}catch(e){console.error(e);}
@@ -10929,14 +10929,41 @@ function renderVisualExerciseCatalog(){
   }
 }
 
+// v9.4: el editor de rutinas usa los mismos datos y filtros que el Catálogo (tipo, zona y material).
+let selectedRoutineType='', selectedRoutineNeed='';
+function mhCatalogTypeMatch(x,type){
+ if(!type)return true;
+ const tipo=normText(x.tipo||''),name=normText(x.name||''),zone=normText(x.zone||'');
+ if(type==='estiramiento')return tipo.includes('estir')||name.includes('estir');
+ if(type==='movilidad')return tipo.includes('movil')||name.includes('movil');
+ if(type==='core')return tipo.includes('core')||zone.includes('abdomen');
+ if(type==='equilibrio')return tipo.includes('equilibrio')||name.includes('equilibrio');
+ return tipo===type;
+}
+function selectRoutineType(t){selectedRoutineType=t;renderExerciseCatalog();}
+function selectRoutineNeed(n){selectedRoutineNeed=n;renderExerciseCatalog();}
 function renderExerciseCatalog(){
  ensureCatalogImages();
  if(!routineDraft)return;
- const zones=['Todos','Hombro','Pecho','Espalda','Bíceps','Tríceps','Pierna','Glúteo','Abdomen','Cardio','Movilidad'];
- muscleChips.innerHTML=zones.map(z=>`<button class="muscle-chip" onclick="selectZone('${z}')">${z}</button>`).join('');
+ const originals=visibleExerciseCatalog();
+ const all=(typeof mh142CatalogUniqueView==='function')?mh142CatalogUniqueView(originals):originals;
+ const zones=['Todos',...[...new Set(all.map(x=>String(x.zone||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'))];
+ if(!zones.includes(selectedZone))selectedZone='Todos';
+ const types=[['','Todos'],['fuerza','Fuerza'],['movilidad','Movilidad'],['estiramiento','Estiramientos'],['core','Core'],['equilibrio','Equilibrio'],['cardio','Cardio']];
+ const needs=[['','Todo'],['nada','🙌 Sin material'],['accesorio','🪜 Barra, pica o comba'],['banda','🟢 Banda'],['peso','🏋️ Pesas'],['maquina','⚙️ Máquina o polea']];
+ const chip=(on,label,fn)=>`<button type="button" class="muscle-chip${on?' is-on':''}" style="${on?'background:#0F4C5C;color:#fff;border-color:#0F4C5C':''}" onclick="${fn}">${label}</button>`;
+ const esc=v=>String(v).replace(/'/g,"\\'");
+ muscleChips.innerHTML=
+   `<div style="width:100%;font-size:12px;font-weight:700;color:#5B6878;margin:2px 0">Tipo</div>`+types.map(([v,l])=>chip(selectedRoutineType===v,l,`selectRoutineType('${v}')`)).join('')+
+   `<div style="width:100%;font-size:12px;font-weight:700;color:#5B6878;margin:8px 0 2px">Zona</div>`+zones.map(z=>chip(selectedZone===z,z,`selectZone('${esc(z)}')`)).join('')+
+   `<div style="width:100%;font-size:12px;font-weight:700;color:#5B6878;margin:8px 0 2px">Material</div>`+needs.map(([v,l])=>chip(selectedRoutineNeed===v,l,`selectRoutineNeed('${v}')`)).join('');
+ muscleChips.style.flexWrap='wrap';
  const q=normText(exerciseSearch.value||'');
- const items=visibleExerciseCatalog().filter(x=>(selectedZone==='Todos'||x.zone===selectedZone)&&(!q||normText(x.name+' '+x.zone+' '+x.equipment).includes(q)));
- exerciseCatalog.innerHTML=items.length?items.map(x=>`<button class="exercise-card" onclick="openExerciseDetail('${x.id}')"><div class="pic">${exerciseSelectedImage(x)?`<img src="${exerciseSelectedImage(x)}" alt="${x.name}" loading="lazy">`:exerciseIllustration(x)}</div><b>${x.name}</b><div style="margin:5px 0">${routineExerciseCategoryBadge({tipo:x.tipo,ej:x.name})}</div><small>${x.zone} · ${x.equipment||modalidadES(x.modalidad)}</small></button>`).join(''):'<div class="empty">No encuentro ejercicios con ese filtro.</div>';
+ const items=all.filter(x=>(selectedZone==='Todos'||x.zone===selectedZone)
+   &&mhCatalogTypeMatch(x,selectedRoutineType)
+   &&(!selectedRoutineNeed||(typeof mhEquipClass==='function'&&mhEquipClass(x)===selectedRoutineNeed))
+   &&(!q||normText([x.name,x.zone,x.equipment,x.tipo].join(' ')).includes(q)));
+ exerciseCatalog.innerHTML=(items.length?`<div class="muted" style="grid-column:1/-1;font-size:12px">${items.length} ejercicios</div>`:'')+(items.length?items.map(x=>`<button class="exercise-card" onclick="openExerciseDetail('${x.id}')"><div class="pic">${exerciseSelectedImage(x)?`<img src="${exerciseSelectedImage(x)}" alt="${x.name}" loading="lazy">`:exerciseIllustration(x)}</div><b>${x.name}</b><div style="margin:5px 0">${routineExerciseCategoryBadge({tipo:x.tipo,ej:x.name})}</div><small>${x.zone} · ${x.equipment||modalidadES(x.modalidad)}</small></button>`).join(''):'<div class="empty">No encuentro ejercicios con ese filtro.</div>');
 }
 
 let selectedCatalogExerciseId=null;
@@ -11226,7 +11253,7 @@ function editSavedRoutine(id){
  const weeklyGoal=document.getElementById('routineWeeklyGoal');
  if(weeklyGoal)weeklyGoal.value=r.objetivoSemanal??'';
  title.textContent='Editar · '+(r.nombre||'Rutina');
- selectedZone='Todos';
+ selectedZone='Todos'; try{selectedRoutineType='';selectedRoutineNeed='';}catch(e){}
  if(search)search.value='';
 
  const wantsNew=confirm(
