@@ -2612,7 +2612,7 @@ function renderProfile(){
   if(onboard && (!db.profile || !db.profile.configurado)) onboard.classList.add('open');
 }
 
-function save(){localStorage.setItem(KEY,JSON.stringify(db));render()}
+function save(){localStorage.setItem(KEY,JSON.stringify(db));try{__mhAliasCache.clear();}catch(e){}render()}
 // v22.3.02: cada entrada o salida de Entreno reinicia los desplegables.
 function closeTrainingFolds(){
  const root=document.getElementById('entreno');
@@ -6175,7 +6175,14 @@ const FOOD_DB=[
  {keys:['tortita de arroz','tortitas de arroz'],label:'Tortita de arroz',unit:'unit',kcal:30,prot:0.6}
 ];
 
+// v9.3: caché — normText es puro y se llama miles de veces al pintar el histórico.
+const __mhNormCache=new Map();
 function normText(s){
+ const __k=(s==null?'':String(s)); const __c=__mhNormCache.get(__k); if(__c!==undefined)return __c;
+ if(__mhNormCache.size>20000)__mhNormCache.clear();
+ const __r=__normTextRaw(__k); __mhNormCache.set(__k,__r); return __r;
+}
+function __normTextRaw(s){
  let t=(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
  const nums={un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10};
  Object.entries(nums).forEach(([w,n])=>{t=t.replace(new RegExp('\\b'+w+'\\b','g'),String(n))});
@@ -9000,7 +9007,15 @@ function stripExerciseMachineNumber(name){
     .trim();
 }
 
+const __mhAliasCache=new Map(); let __mhAliasCatLen=-1;
 function resolveExerciseAliasId(ex){
+  const o=(typeof ex==='string')?{ej:ex}:ex||{};
+  const n=(EXERCISE_CATALOG||[]).length; if(n!==__mhAliasCatLen){__mhAliasCache.clear();__mhAliasCatLen=n;}
+  const k=String(o.exerciseId||'')+'|'+String(o.ej||o.name||o.ejercicio||'');
+  if(__mhAliasCache.has(k))return __mhAliasCache.get(k);
+  const r=__resolveExerciseAliasIdRaw(o); if(__mhAliasCache.size>20000)__mhAliasCache.clear(); __mhAliasCache.set(k,r); return r;
+}
+function __resolveExerciseAliasIdRaw(ex){
   const obj=(typeof ex==='string')?{ej:ex}:ex||{};
   const explicit=canonicalExerciseId(obj.exerciseId);
   if(explicit){
@@ -12266,8 +12281,11 @@ function startRoutineAtGym(id,gym,targetDate=today()){
    items
  };
 
- save();
+ // v9.3: primero se guarda y se pinta SOLO la rutina (lo que ves al instante);
+ // el resto de pantallas (histórico, gráficas, comidas…) se repinta un momento después.
+ localStorage.setItem(KEY,JSON.stringify(db));
  renderRoutines();
+ setTimeout(()=>{try{save();}catch(e){}},700);
 
  const copied=items.filter(x=>x._prefilledFromPrevious).length;
  setTimeout(()=>{
@@ -13786,10 +13804,11 @@ function renderTrainingHistoryActions(targetId='trainingHistoryActions'){
 
  if(!entries.length){el.innerHTML='<div class="empty">Aún no hay entrenamientos registrados.</div>';return;}
 
+ const __idx=new Map(); (db.entreno||[]).forEach((x,k)=>__idx.set(x,k));
  const renderHistoryEntry=(entry)=>{
    if(entry.kind==='manual'){
      const r=entry.r;
-     const i=db.entreno.indexOf(r);
+     const i=__idx.has(r)?__idx.get(r):-1;
      const strength=r.tipo==='fuerza'
        ? [modalidadES(r.modalidad),r.equipo,r.kg!=null?r.kg+' kg':'',r.series!=null&&r.reps!=null?r.series+' × '+r.reps:''].filter(Boolean).join(' · ')
        : '';
