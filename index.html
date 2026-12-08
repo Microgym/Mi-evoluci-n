@@ -760,7 +760,15 @@
  <p class="muted">Consulta los ejercicios sin añadirlos a ninguna rutina. Las imágenes de inicio y final se muestran cuando están disponibles.</p>
  <label for="mh141-search">Buscar ejercicio</label><input type="search" id="mh141-search" placeholder="Nombre, músculo o material…" oninput="mh141RenderCatalog()" autocomplete="off">
  <div class="row" style="margin-top:8px"><div><label for="mh141-type">Tipo</label><select id="mh141-type" onchange="mh141RenderCatalog()"><option value="">Todos los tipos</option><option value="fuerza">Fuerza</option><option value="movilidad">Movilidad</option><option value="estiramiento">Estiramientos</option><option value="core">Core</option><option value="equilibrio">Equilibrio</option><option value="cardio">Cardio</option></select></div><div><label for="mh141-zone">Zona / músculo</label><select id="mh141-zone" onchange="mh141RenderCatalog()"><option value="">Todas las zonas</option></select></div></div>
- <label for="mh141-equipment">Material</label><input type="search" id="mh141-equipment" placeholder="Todos · banda, mancuerna, pared…" oninput="mh141RenderCatalog()">
+ <div class="mh-need-chips" id="mh141-need" data-value="" role="group" aria-label="Qué material necesitas">
+  <button type="button" data-v="" class="is-on" onclick="mhSetNeed(this)">Todos</button>
+  <button type="button" data-v="nada" onclick="mhSetNeed(this)">🙌 Sin material</button>
+  <button type="button" data-v="accesorio" onclick="mhSetNeed(this)">🪜 Barra, pica o comba</button>
+  <button type="button" data-v="banda" onclick="mhSetNeed(this)">🟢 Banda</button>
+  <button type="button" data-v="peso" onclick="mhSetNeed(this)">🏋️ Pesas</button>
+  <button type="button" data-v="maquina" onclick="mhSetNeed(this)">⚙️ Máquina o polea</button>
+ </div>
+ <div class="row" style="margin-top:8px"><div><label for="mh141-equipment">Material concreto</label><input type="search" id="mh141-equipment" placeholder="Ej. mancuerna, pared, banco…" oninput="mh141RenderCatalog()"></div></div>
  <p class="muted" id="mh141-count" role="status"></p><div id="mh141-results" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:10px;max-height:65vh;overflow:auto"></div>
  </section>
 <details class="training-fold" id="trainingNextRoutineFold"><summary><span class="training-section-label">⭐ Siguiente rutina recomendada</span></summary><div class="training-fold-body"><div id="nextRoutineCard" class="routine-next-card"></div></div></details>
@@ -3616,15 +3624,20 @@ function mh132ExtractRecommendationEntries(reply){
   return found;
 }
 // v22.3.133 — listado verificable de catálogo en las solicitudes del Coach.
+function mhNoGearRequest(message){try{const q=coachRoutineCleanName(message);return /\b(?:sin (?:nada de )?(?:material|matrial|materiales|equipo|equipamiento|pesas?|peso|mancuernas)|(?:con|solo|solo con) (?:mi |el )?peso corporal|peso corporal|con mi cuerpo|calistenia|en casa sin nada|sin nada)\b/.test(q);}catch(e){return false;}}
 function mh133CatalogForRequest(message){
  const q=coachRoutineCleanName(message);
  const catalog=typeof visibleExerciseCatalog==='function'?visibleExerciseCatalog():EXERCISE_CATALOG;
  const category=q.includes('movilidad')||q.includes('estiramiento')?'movilidad':q.includes('cardio')?'cardio':q.includes('fuerza')?'fuerza':null;
- const noMachines=/\b(?:sin maquinas|sin maquina|no use maquina|no usen maquinas|sin aparatos|en casa|sin material)\b/.test(q);
+ const noGear=/\b(?:sin (?:nada de )?(?:material|matrial|materiales|equipo|equipamiento|pesas?|peso|mancuernas)|(?:con|solo|solo con) (?:mi |el )?peso corporal|peso corporal|con mi cuerpo|calistenia|en casa sin nada|sin nada)\b/.test(q);
+ const noMachines=noGear||/\b(?:sin maquinas|sin maquina|no use maquina|no usen maquinas|sin aparatos|en casa|sin gimnasio|fuera del gimnasio)\b/.test(q);
+ const wantsBand=/\b(?:con|solo con|y) (?:una |la |mi )?(?:banda|bandas|goma|gomas|minibanda)\b/.test(q);
  let pool=catalog.filter(x=>!category||x.tipo===category);
- if(noMachines)pool=pool.filter(x=>!/(maquina|polea|cable|eliptica|cinta|remo ergometro|prensa)/.test(coachRoutineCleanName([x.modalidad,x.equipment,x.name].join(' '))));
+ const cls=x=>{try{return typeof mhEquipClass==='function'?mhEquipClass(x):null;}catch(e){return null;}};
+ if(noGear)pool=pool.filter(x=>{const c=cls(x); return c?(c==='nada'||(wantsBand&&c==='banda')):!/(maquina|polea|cable|eliptica|cinta|remo ergometro|prensa|mancuern|barra|kettlebell|disco|banda)/.test(coachRoutineCleanName([x.modalidad,x.equipment,x.name].join(' ')));});
+ else if(noMachines)pool=pool.filter(x=>{const c=cls(x); return c?c!=='maquina':!/(maquina|polea|cable|eliptica|cinta|remo ergometro|prensa)/.test(coachRoutineCleanName([x.modalidad,x.equipment,x.name].join(' ')));});
  const seen=new Set();pool=pool.filter(x=>{const k=coachRoutineCleanName(x.name);if(seen.has(k))return false;seen.add(k);return true;});
- return pool.map(x=>({id:x.id,name:x.name,tipo:x.tipo}));
+ return pool.map(x=>({id:x.id,name:x.name,tipo:x.tipo,material:x.equipment||'Sin material'}));
 }
 function mh135AllowsNewExercises(message){
  const q=coachRoutineCleanName(message);
@@ -4002,8 +4015,12 @@ async function sendAssistantMessage(){
     :message;
   const onlyCatalog=mh133OnlyCatalogRequest(message);
   const allowedCatalog=onlyCatalog?mh133CatalogForRequest(message):[];
-  const catalogInstruction=onlyCatalog
-    ?'MODO SOLO CATALOGO. Esta es la lista REAL de ejercicios permitidos, en formato ID|NOMBRE|TIPO: '+allowedCatalog.map(x=>x.id+'|'+x.name+'|'+x.tipo).join('; ')+'. Selecciona SOLO nombres literales de esta lista, sin crear nombres nuevos ni sustituir categorías. Escribe los elegidos en una lista numerada (1. Nombre, 2. Nombre). Puedes incluir explicaciones debajo de cada título. Si no hay suficientes ejercicios, dilo explícitamente y no inventes. '
+  const noGearRoutine=!onlyCatalog&&wantsNewRoutine&&mhNoGearRequest(message);
+  const gearCatalog=noGearRoutine?mh133CatalogForRequest(message):[];
+  const catalogInstruction=noGearRoutine
+    ?'RESTRICCIÓN DE MATERIAL: el usuario quiere ejercicios SIN MATERIAL (solo su peso corporal; como mucho colchoneta, pared o una silla). No uses máquinas, poleas, mancuernas, barras, kettlebells, discos, bandas, comba ni pica. Usa preferentemente estos ejercicios de su catálogo, escribiendo el nombre literal: '+gearCatalog.map(x=>x.name).join('; ')+'. Si añades alguno que no esté en la lista, también debe poder hacerse sin ningún material. '
+    :onlyCatalog
+    ?'MODO SOLO CATALOGO. Esta es la lista REAL de ejercicios permitidos, en formato ID|NOMBRE|TIPO|MATERIAL: '+allowedCatalog.map(x=>x.id+'|'+x.name+'|'+x.tipo+(x.material?'|'+x.material:'')).join('; ')+'. Selecciona SOLO nombres literales de esta lista, sin crear nombres nuevos ni sustituir categorías. Escribe los elegidos en una lista numerada (1. Nombre, 2. Nombre). Puedes incluir explicaciones debajo de cada título. Si no hay suficientes ejercicios, dilo explícitamente y no inventes. '
     :'';
   const coachMessageWithCount=requestedExerciseCount
     ?'INSTRUCCIÓN OBLIGATORIA: incluye EXACTAMENTE '+requestedExerciseCount.count+' ejercicios '+(requestedExerciseCount.perDay?'POR DÍA':'EN TOTAL')+'; no agregues ejercicios adicionales, variantes ni calentamientos en la lista. '+coachMessage
@@ -20226,6 +20243,25 @@ function mh142CatalogUniqueView(exercises){
  }
  return [...selected.values()];
 }
+// v9.1 · material necesario: máquina/polea, pesas, banda o nada
+function mhEquipClass(x){
+  const eq=normText(x.equipment||''); const mod=normText(x.modalidad||''); const t=eq+' '+mod;
+  if(/banda|minibanda/.test(eq))return 'banda';
+  if(/maquina|polea|prensa|smith|multitower|hack squat|pec deck|cinta|bicicleta|eliptic|lifefitness|escaladora|stairmaster|ergometro|fondos asistidos/.test(t) || /^(maquina|polea)$/.test(mod))return 'maquina';
+  if(/mancuern|kettlebell|\bkb\b|carga adicional|barra z|barra en t/.test(eq) || (/\bbarra\b/.test(eq) && !/dominadas|soporte/.test(eq)))return 'peso';
+  if(!eq || /^(peso corporal|sin material|colchoneta|pared|silla|pared \/ apoyo|colchoneta y apoyo.*|colchoneta o disco|banco o silla)$/.test(eq))return 'nada';
+  return 'accesorio';
+}
+function mhSetNeed(btn){
+  const box=document.getElementById('mh141-need'); if(!box)return;
+  box.dataset.value=btn.dataset.v||'';
+  box.querySelectorAll('button').forEach(b=>b.classList.toggle('is-on',b===btn));
+  mh141RenderCatalog();
+}
+(function(){try{const st=document.createElement('style');st.textContent=`.mh-need-chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
+.mh-need-chips button{border:1px solid #CFDCE0;background:#fff;color:#1D3557;border-radius:999px;padding:7px 12px;font-size:13px;font-weight:600;cursor:pointer}
+.mh-need-chips button.is-on{background:#0F4C5C;border-color:#0F4C5C;color:#fff}
+.mh-need-chips small{opacity:.75;font-weight:500;margin-left:3px}`;document.head.appendChild(st);}catch(e){}})();
 function mh141RenderCatalog(){
  const result=document.getElementById('mh141-results'), counter=document.getElementById('mh141-count');if(!result)return;
  try{
@@ -20237,7 +20273,10 @@ function mh141RenderCatalog(){
   zoneEl.value=zones.includes(current)?current:'';
   const q=normText(document.getElementById('mh141-search').value||'');
   const type=document.getElementById('mh141-type').value;const material=normText(document.getElementById('mh141-equipment').value||'');
+  const needEl=document.getElementById('mh141-need'); const need=needEl?(needEl.dataset.value||''):'';
+  if(needEl){const cnt={'':all.length,maquina:0,peso:0,banda:0,nada:0,accesorio:0}; all.forEach(x=>{cnt[mhEquipClass(x)]++;}); needEl.querySelectorAll('button').forEach(b=>{ let sm=b.querySelector('small'); if(!sm){sm=document.createElement('small');b.appendChild(sm);} sm.textContent=cnt[b.dataset.v||'']; });}
   const list=all.filter(x=>{
+   if(need&&mhEquipClass(x)!==need)return false;
    const tipo=normText(x.tipo||'');const name=normText(x.name||'');const zone=normText(x.zone||'');const equip=normText(x.equipment||x.modalidad||'');
    const wanted=type==='estiramiento'?(tipo.includes('estir')||name.includes('estir')):type==='movilidad'?(tipo.includes('movil')||name.includes('movil')):type==='core'?(tipo.includes('core')||zone.includes('abdomen')):type==='equilibrio'?(tipo.includes('equilibrio')||name.includes('equilibrio')):!type||tipo===type;
    return wanted&&(!zoneEl.value||x.zone===zoneEl.value)&&(!q||normText([x.name,x.zone,x.equipment,x.tipo].join(' ')).includes(q))&&(!material||equip.includes(material));
