@@ -9330,6 +9330,7 @@ function openExerciseInfo(id){
    <div class="exercise-detail-title">${x.name}</div>
    <div class="exercise-detail-meta">${x.zone} · ${x.equipment||modalidadES(x.modalidad)||x.tipo}</div>
    ${exerciseGuideHtml(x.id)}
+   ${db.rutinaActiva?'':exerciseAlternativesHtml(x.id)}
    <div class="exercise-detail-actions">
      <button class="primary-small" onclick="closeExerciseDetail()">Cerrar</button>
    </div>`;
@@ -10913,6 +10914,7 @@ function openExerciseDetail(id){
    <div style="margin:6px 0">${routineExerciseCategoryBadge({tipo:x.tipo,ej:x.name})}</div>
    <div class="exercise-detail-meta">${x.zone} · ${x.equipment||typeLabel}</div>
    ${exerciseGuideHtml(x.id)}
+   ${exerciseAlternativesHtml(x.id)}
    <p class="muted">Revisa la imagen antes de añadir el ejercicio. No se incorpora a la rutina hasta que pulses “Añadir a la rutina”.</p>
    <div class="exercise-detail-actions">
      <button class="set-add" onclick="closeExerciseDetail()">Cancelar</button>
@@ -10968,6 +10970,24 @@ function setExercisePersistentComment(name,value){
 }
 function currentExerciseComment(ex){
   return String(ex?.comentario||exercisePersistentComment(ex?.ej)||'').trim();
+}
+let mhObsTimer=null;
+function updateActiveExerciseObs(index,value){
+  const a=db.rutinaActiva; const ex=a?.items?.[index]; if(!ex)return;
+  ex.observacion=String(value||'');
+  clearTimeout(mhObsTimer);
+  mhObsTimer=setTimeout(()=>{
+    try{
+      if(ex.hecho){
+        const rec=(db.entreno||[]).find(x=>String(x.rutinaSessionId||'')===String(a.sessionId)&&x.ej===ex.ej);
+        if(rec){
+          const t=ex.observacion.trim(); rec.observacion=t||null;
+          rec.notas=String(rec.notas||'').replace(/ · Obs\.: .*$/,'')+(t?' · Obs.: '+t:'');
+        }
+      }
+      localStorage.setItem(KEY,JSON.stringify(db));
+    }catch(e){}
+  },400);
 }
 function updateActiveExerciseComment(index,value){
   const a=db.rutinaActiva;
@@ -12358,7 +12378,8 @@ function saveRoutineItemRecord(i,doRender=true){
      unidadTiempo:s.unidadTiempo||'min'
    })),
    comentarioEjercicio:currentExerciseComment(ex),
-   notas:'Rutina: '+a.nombre+' · '+setText+(currentExerciseComment(ex)?' · Comentario: '+currentExerciseComment(ex):''),
+   observacion:String(ex.observacion||'').trim()||null,
+   notas:'Rutina: '+a.nombre+' · '+setText+(currentExerciseComment(ex)?' · Comentario: '+currentExerciseComment(ex):'')+(String(ex.observacion||'').trim()?' · Obs.: '+String(ex.observacion).trim():''),
    rutinaId:a.id,rutinaNombre:a.nombre,rutinaSessionId:a.sessionId,ordenRutina:i
  };
  const old=(db.entreno||[]).findIndex(x=>
@@ -12863,6 +12884,88 @@ function addExerciseToActiveRoutine(id){
   if(target){target.open=true;target.scrollIntoView({behavior:'smooth',block:'start'});}
 }
 
+/* v8.9 · Alternativas: 3 ejercicios que trabajan lo mismo, en la ficha y dentro de la rutina en curso */
+function mhAltMuscles(x){
+  const g=(typeof mhGuideFor==='function')?mhGuideFor(x.id):null;
+  const t=String(g?.t||'').replace(/^Estira:\s*/i,'').replace(/\([^)]*\)/g,'');
+  return t.split('·').map(v=>normText(v).trim()).filter(Boolean);
+}
+function mhAltGroup(x){ if(x.tipo==='fuerza'||x.tipo==='core')return 'f'; if(x.tipo==='estiramiento'||x.tipo==='estiramientos'||x.tipo==='movilidad')return 'm'; return x.tipo||'o'; }
+function mhAlternatives(id,n=3){
+  const cid=canonicalExerciseId(id); const x=catalogExerciseById(cid); if(!x)return [];
+  const mus=mhAltMuscles(x), grp=mhAltGroup(x), stretch=/estira/i.test((mhGuideFor(x.id)||{}).t||'');
+  const out=[];
+  for(const c of visibleExerciseCatalog()){
+    if(c.id===x.id||canonicalExerciseId(c.id)===cid)continue;
+    if(mhAltGroup(c)!==grp)continue;
+    const cm=mhAltMuscles(c); if(!cm.length&&!mus.length)continue;
+    const cStretch=/estira/i.test((mhGuideFor(c.id)||{}).t||''); if(grp==='m'&&cStretch!==stretch)continue;
+    let sc=0;
+    if(mus[0]&&cm[0]===mus[0])sc+=4; else if(mus[0]&&cm.includes(mus[0]))sc+=2.5;
+    cm.forEach(m=>{ if(mus.includes(m))sc+=1.2; });
+    if(c.zone===x.zone)sc+=(grp==='m'?3:1);
+    if(c.tipo===x.tipo)sc+=0.6;
+    if(sc<3.5)continue;
+    if(normText(c.equipment||'')!==normText(x.equipment||''))sc+=0.4;
+    if(c.coachCreated)sc-=1;
+    if(/pausa|variante/i.test(c.name))sc-=0.8;
+    out.push([sc,c]);
+  }
+  out.sort((a,b)=>b[0]-a[0]);
+  const picked=[],eq=new Set();
+  for(const [sc,c] of out){ const k=normText(c.equipment||''); if(eq.has(k)&&out.length>n*2)continue; eq.add(k); picked.push(c); if(picked.length>=n)break; }
+  if(picked.length<n)for(const [sc,c] of out){ if(!picked.includes(c))picked.push(c); if(picked.length>=n)break; }
+  return picked;
+}
+function mhAltCard(c,actions){
+  const src=(typeof exerciseSelectedImage==='function'?exerciseSelectedImage(c):c.image)||'';
+  return `<div class="mh-alt-card">
+    <button type="button" class="mh-alt-main" onclick="${actions.open}">
+      ${src?`<img src="${src}" alt="" loading="lazy">`:''}
+      <span><b>${c.name}</b><small>${c.equipment||c.zone||''}</small></span>
+    </button>${actions.extra||''}</div>`;
+}
+function exerciseAlternativesHtml(id){
+  const alts=mhAlternatives(id); if(!alts.length)return '';
+  return `<div class="mh-alts"><h4>🔁 Alternativas que trabajan lo mismo</h4>${alts.map(c=>mhAltCard(c,{open:`openExerciseDetail('${c.id}')`})).join('')}</div>`;
+}
+function mhFillRoutineAlts(i){
+  const host=document.getElementById('mhAlts_'+i); const ex=db.rutinaActiva?.items?.[i]; if(!host||!ex)return;
+  const id=resolveExerciseAliasId(ex)||canonicalExerciseId(ex.exerciseId);
+  const alts=id?mhAlternatives(id):[];
+  if(!alts.length){host.innerHTML='<div class="muted">No encuentro alternativas para este ejercicio.</div>';return;}
+  host.innerHTML=`<div class="muted" style="font-size:12px;margin-bottom:8px">¿Máquina ocupada o algo molesta? Cámbialo solo para hoy (tu rutina guardada no cambia) o añádelo como un ejercicio más.</div>`+
+    alts.map(c=>mhAltCard(c,{open:`openExerciseInfo('${c.id}')`,extra:`<div class="mh-alt-actions">${ex.hecho?'':`<button type="button" class="primary-small" onclick="mhUseAlternative(${i},'${c.id}','replace')">Cambiar por este</button>`}<button type="button" class="set-add" onclick="mhUseAlternative(${i},'${c.id}','add')">+ Añadir a la sesión</button></div>`})).join('');
+}
+function mhUseAlternative(i,altId,mode){
+  const a=db.rutinaActiva; const ex=a?.items?.[i]; const x=catalogExerciseById(altId); if(!a||!ex||!x)return;
+  captureActiveRoutineInputs();
+  if(mode==='replace'&&ex.hecho){alert('Este ejercicio ya está validado. Usa «Añadir a la sesión».');return;}
+  const sameKind=mhAltGroup(x)===mhAltGroup(ex.tipo?{tipo:ex.tipo}:x);
+  const template={tipo:x.tipo,ej:x.name,exerciseId:x.id,
+    series:sameKind?(ex._plannedSeries??ex.series??(x.tipo==='fuerza'?3:1)):(x.tipo==='fuerza'?3:1),
+    reps:x.tipo==='fuerza'?(sameKind?(ex._plannedReps??ex.reps??12):12):null,
+    repsLabel:sameKind?(ex.repsLabel??null):null,repsMin:sameKind?(ex.repsMin??null):null,repsMax:sameKind?(ex.repsMax??null):null,
+    kg:null,tiempo:x.tipo==='cardio'?10:(sameKind?(ex.tiempo??null):null),unidadTiempo:ex.unidadTiempo||'min',
+    duracion:sameKind?(ex.duracion??6):(x.tipo==='cardio'?10:6),intensidad:ex.intensidad||'moderada',modalidad:x.modalidad,equipo:x.equipment,
+    cardioActividad:x.tipo==='cardio'?cardioActivityForExercise({ej:x.name,equipo:x.equipment}):null,
+    comentario:exercisePersistentComment(x.name),alternativaDe:ex.ej};
+  let idx=i;
+  const item=preloadExerciseFromPrevious(template,a.id,a.nombre,i,a.gym);
+  if(mode==='replace'){ a.items[i]=item; }
+  else { idx=i+1; a.items.splice(idx,0,item); }
+  save(); renderRoutines();
+  const target=document.querySelector(`details.active-routine-item[data-routine-index="${idx}"]`);
+  if(target){target.open=true;try{target.scrollIntoView({behavior:'smooth',block:'start'})}catch(e){}}
+}
+(function(){try{const st=document.createElement('style');st.textContent=`
+.mh-alts{margin-top:14px}.mh-alts h4{margin:0 0 8px;font-size:14px}
+.mh-alt-card{border:1px solid #DCE5EA;border-radius:12px;padding:8px;margin:0 0 8px;background:#fff}
+.mh-alt-main{display:flex;gap:10px;align-items:center;width:100%;background:none;border:0;padding:0;text-align:left;cursor:pointer;color:inherit}
+.mh-alt-main img{width:96px;height:64px;object-fit:contain;border-radius:8px;background:#F3F6F9;flex:none}
+.mh-alt-main b{display:block;font-size:14px;line-height:1.25}.mh-alt-main small{display:block;color:#6B7C8C;font-size:12px;margin-top:2px}
+.mh-alt-actions{display:flex;gap:8px;margin-top:8px}.mh-alt-actions button{flex:1;padding:9px 8px;font-size:13px}
+.alt-of-badge{display:inline-block;font-size:11px;background:#FFF1E8;color:#C2410C;border-radius:8px;padding:2px 7px;margin-left:6px;font-weight:600}`;document.head.appendChild(st);}catch(e){}})();
 /* v22.3.154 · Exportar rutinas creadas a ficha A4 imprimible (Guardar como PDF). */
 function mh154Esc(value){
  return String(value==null?'':value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -13330,7 +13433,7 @@ function renderRoutines(){
     <summary>
       <div class="active-routine-exercise-head">
         <div class="active-routine-title-wrap">
-          <div><b>${i+1}. ${ex.ej}</b> ${routineExerciseCategoryBadge(ex)} ${ex.hecho?'<span class="validated-badge">✓ Validado</span>':''}${ex.hecho && isNewPersonalRecord(ex.ej,recordBestKg(ex),a.sessionId)?'<span class="pr-badge">🏆 Récord</span>':''}</div>
+          <div><b>${i+1}. ${ex.ej}</b>${ex.alternativaDe?`<span class="alt-of-badge">en lugar de ${ex.alternativaDe}</span>`:''} ${routineExerciseCategoryBadge(ex)} ${ex.hecho?'<span class="validated-badge">✓ Validado</span>':''}${ex.hecho && isNewPersonalRecord(ex.ej,recordBestKg(ex),a.sessionId)?'<span class="pr-badge">🏆 Récord</span>':''}</div>
           <div class="routine-meta">${meta}</div>
         </div>
         ${routineExerciseImageHtml(ex)}
@@ -13360,16 +13463,24 @@ function renderRoutines(){
         <button type="button" class="mh138-tab" onclick="mh138Tab(this,'history')">Histórico</button>
         <button type="button" class="mh138-tab" onclick="mh138Tab(this,'notes')">Observaciones</button>
         <button type="button" class="mh138-tab" onclick="mh138Tab(this,'description')">Descripción</button>
+        <button type="button" class="mh138-tab" onclick="mh138Tab(this,'alts');mhFillRoutineAlts(${i})">Alternativas</button>
       </div>
-      <div class="mh138-panel" data-mh138-tab="history" hidden>${prev ? `<strong>Última sesión · ${fechaES(prev._session?.fecha||prev.fecha)}</strong><p>${routineSetSummary(prev)}</p>` : 'Todavía no hay una sesión anterior registrada para este ejercicio.'}<p><button type="button" class="set-add" onclick="mh165OpenHistoryFromActive(${i})">📊 Ver histórico completo (todas las rutinas)</button></p></div>
+      <div class="mh138-panel" data-mh138-tab="alts" hidden><div id="mhAlts_${i}"></div></div>
+      <div class="mh138-panel" data-mh138-tab="history" hidden>${prev ? `<strong>Última sesión · ${fechaES(prev._session?.fecha||prev.fecha)}</strong><p>${routineSetSummary(prev)}</p>${prev.observacion?`<p>📝 ${escapeMealText(prev.observacion)}</p>`:''}` : 'Todavía no hay una sesión anterior registrada para este ejercicio.'}<p><button type="button" class="set-add" onclick="mh165OpenHistoryFromActive(${i})">📊 Ver histórico completo (todas las rutinas)</button></p></div>
       <div class="mh138-panel" data-mh138-tab="description" hidden><b>🎬 Vídeo demostrativo</b><p class="muted">Puedes reproducirlo aquí o abrir la ficha con las imágenes y las instrucciones.</p>${mh161VideoHtml(ex.exerciseId)}${mh164VideoInfo(ex)&&!mh161VideoId(ex.exerciseId)?`<button type="button" class="set-add" onclick="mh162OpenActiveExerciseVideo(${i})">🎬 Buscar demostración</button>`:''}<button type="button" class="set-add" onclick="mh138ShowCatalogExercise(${i})">Abrir ficha del ejercicio</button></div>
-      <div class="mh138-panel" data-mh138-tab="notes" hidden>Las observaciones que escribas aquí se guardarán junto al ejercicio.</div>
-      <div class="mh138-series-panel" data-mh138-tab="series"><div class="routine-meta">Introduce los valores reales de cada serie y después pulsa «Validar ejercicio».</div>
+      <div class="mh138-panel" data-mh138-tab="notes" hidden>
+      <div class="exercise-comment-box mh-obs-box">
+        <label>📝 Observación de hoy</label>
+        <textarea id="routineObs_${i}" placeholder="Ej. me costó la última serie, molestia en la rodilla, la próxima vez subo peso…" oninput="updateActiveExerciseObs(${i},this.value)">${escapeMealText(ex.observacion||'')}</textarea>
+        <div class="muted" style="font-size:12px;margin-top:4px">Se guarda solo en la sesión de hoy y la verás en «Histórico» la próxima vez.</div>
+      </div>
       <div class="exercise-comment-box ${currentExerciseComment(ex)?'has-comment':''}">
         <label>💬 Comentario fijo ${currentExerciseComment(ex)?'· recuerda esto':''}</label>
         <textarea id="routineComment_${i}" placeholder="Añade una nota que quieras ver siempre en este ejercicio." onchange="updateActiveExerciseComment(${i},this.value)">${escapeMealText(currentExerciseComment(ex))}</textarea>
         ${currentExerciseComment(ex)?`<div class="exercise-comment-preview">${escapeMealText(currentExerciseComment(ex))}</div>`:''}
       </div>
+      </div>
+      <div class="mh138-series-panel" data-mh138-tab="series"><div class="routine-meta">Introduce los valores reales de cada serie y después pulsa «Validar ejercicio».</div>
       ${routineCardioAiBox(ex,i)}
       <div>${ex.sets.map((s,j)=>`<div class="set-row-all">
         <div class="set-num">S${j+1}</div>
