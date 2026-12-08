@@ -1,0 +1,20 @@
+# MicroHealth · borra las fotos de ejercicios (mhimg_*) que ya no se usan.
+name: Limpieza de fotos
+on:
+  push:
+    paths: ['.github/workflows/limpieza-fotos.yml']
+permissions:
+  contents: write
+jobs:
+  limpiar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Borrar fotos que ya no se usan
+        run: |
+          git rm -q --ignore-unmatch 'mhimg_*'
+          git rm -q .github/workflows/limpieza-fotos.yml
+          git config user.name "MicroHealth limpieza"
+          git config user.email "limpieza@users.noreply.github.com"
+          git commit -m "Limpieza: quitar fotos de ejercicios sustituidas por dibujos"
+          git push
