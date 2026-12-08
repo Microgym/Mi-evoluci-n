@@ -10,6 +10,7 @@
 <script src="mh2-sync.js"></script>
 <script>MH2.bootApp();</script>
 <script src="mh-images.js"></script>
+<script src="mh-guias.js?v=1" defer></script>
 <!-- v22.3.165: Rutina 4 completa, fichas de imagen, vídeos y consulta de histórico transversal sin borrar sesiones -->
 <!-- v22.3.164: Vista de solo lectura de rutinas y vídeos navegables para las rutinas 1 y 2 -->
 <!-- v22.3.163: Visor independiente de vídeos con controles móviles y navegación completa en sesión activa -->
@@ -9719,6 +9720,8 @@ function homeExerciseGuide(id){
   const direct=HOME_EXERCISE_GUIDES[canonical];
   if(direct)return direct;
   const x=catalogExerciseById(canonical);
+  const G=(typeof mhGuideFor==='function')?mhGuideFor(canonical):null;
+  if(G)return {title:x?.name||canonical,how:G.p+' '+G.m.join(' '),cue:'Evita: '+G.e.join(' ').replace(/\.$/,'').toLowerCase()+'.'};
   return {
     title:x?.name||canonical,
     how:'Realiza el movimiento de forma lenta y controlada, manteniendo una postura estable y sin forzar el rango.',
@@ -10023,16 +10026,45 @@ function mh162OpenActiveExerciseVideo(i){
   mh162ShowRoutineVideoAt(position);
 }
 
+function mhGuideFor(id){
+  const G=window.MH_GUIDES; if(!G)return null;
+  const c=canonicalExerciseId(id); if(G[c])return G[c]; if(G[id])return G[id];
+  const x=catalogExerciseById(id);
+  if(x&&x.coachCreated&&typeof MH_ILLUS_NAME_RULES!=='undefined'){
+    try{const n=mhNorm(x.name); for(const [re,rid] of MH_ILLUS_NAME_RULES){ if(re.test(n)&&G[rid])return G[rid]; }}catch(e){}
+  }
+  return null;
+}
 function exerciseGuideHtml(id){
+  const video=mh161VideoId(id)?mh161VideoHtml(id):`<a class="home-exercise-demo-link" href="${homeExerciseDemoUrl(id)}" target="_blank" rel="noopener noreferrer">▶ Buscar vídeo demostrativo</a>`;
+  const G=mhGuideFor(id);
+  if(G){
+    const li=a=>a.map(t=>`<li>${t}</li>`).join('');
+    return `<div class="exercise-guide mh-guide">
+      ${G.t?`<p class="mh-g-mus"><b>Trabaja:</b> ${G.t}</p>`:''}
+      <h4>Colócate</h4><p>${G.p}</p>
+      <h4>Muévete</h4><ol>${li(G.m)}</ol>
+      <h4>Evita</h4><ul class="mh-g-bad">${li(G.e)}</ul>
+      <div class="mh-g-var"><div><b>Más fácil</b><span>${G.f}</span></div><div><b>Más difícil</b><span>${G.d}</span></div></div>
+      ${video}
+    </div>`;
+  }
   const g=homeExerciseGuide(id);
   if(!g)return '';
   return `<div class="exercise-guide">
     <h4>Cómo hacerlo</h4>
     <p>${g.how}</p>
     <p class="tip">Consejo: ${g.cue}</p>
-    ${mh161VideoId(id)?mh161VideoHtml(id):`<a class="home-exercise-demo-link" href="${homeExerciseDemoUrl(id)}" target="_blank" rel="noopener noreferrer">▶ Buscar vídeo demostrativo</a>`}
+    ${video}
   </div>`;
 }
+(function(){try{const st=document.createElement('style');st.textContent=`
+.mh-guide h4{margin:12px 0 4px;font-size:14px}.mh-guide h4:first-of-type{margin-top:6px}
+.mh-guide ol,.mh-guide ul{margin:0;padding-left:20px;font-size:13px}.mh-guide li{margin:3px 0;line-height:1.4}.mh-guide p{font-size:13px}
+.mh-g-mus{margin:0 0 4px;color:#C2410C}.mh-g-bad li::marker{content:"✗  ";color:#C2410C}
+.mh-g-var{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+.mh-g-var>div{background:#F3F6F9;border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.35}
+.mh-g-var b{display:block;font-size:12px;color:#33404F;margin-bottom:2px}`;document.head.appendChild(st);}catch(e){}})();
 
 function homeWorkoutExerciseName(id){
   return catalogExerciseById(id)?.name || id;
@@ -10575,7 +10607,7 @@ function exerciseImageGalleryHtml(x){
   const active=exerciseImageIndex(x);
   return `<div class="exercise-image-gallery" id="exerciseImageGallery_${x.id}">
     <div class="exercise-image-main"><img src="${images[active].src}" alt="${x.name}"></div>
-    <div class="exercise-image-thumbs">
+    <div class="exercise-image-thumbs"${images.length<2?' style="display:none"':''}>
       ${images.map((im,i)=>`<button type="button" class="exercise-image-thumb ${i===active?'active':''}" onclick="setExerciseImageChoice('${x.id}',${i})">
         <img src="${im.src}" alt="${x.name} · ${im.label}">
         <small>${im.label}</small>
