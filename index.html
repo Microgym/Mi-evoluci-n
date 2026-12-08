@@ -9551,7 +9551,27 @@ const CATALOG_DUPLICATE_ALIASES={
   seated_row_machine:'seated_row',
   face_pull_cable:'face_pull',
   crunch_machine:'ab_crunch_machine',
-  reverse_pec_deck:'rear_delt_machine'
+  reverse_pec_deck:'rear_delt_machine',
+  // v8.5 · auditoría del catálogo: fichas repetidas que se unen a una sola.
+  // Las ocultas siguen existiendo, así que rutinas e historial antiguos se siguen leyendo.
+  pares_elliptical:'elliptical',
+  nr1_elliptical:'elliptical',
+  pares_cat_camel:'cat_camel',
+  nr1_cat_camel:'cat_camel',
+  mh139_cat_camel:'cat_camel',
+  pares_adductor_stretch:'supine_adductor_stretch',
+  nr1_adductor_stretch:'supine_adductor_stretch',
+  mh139_estiramiento_de_aductores_tumbado:'supine_adductor_stretch',
+  nr1_ab_wheel:'ab_wheel',
+  nr1_chest_shoulder_stretch:'pares_chest_shoulder_stretch',
+  mh139_press_arnold:'arnold_press',
+  pares_leg_extension_20:'leg_extension',
+  biceps_machine:'preacher_curl_machine',
+  mh139_elevacion_frontal_con_mancuerna:'front_raise_dumbbell',
+  pares_shoulder_press_17:'shoulder_press_machine',
+  pares_hip_thrust_21:'hip_thrust_machine',
+  gym_adduccion_cadera_maquina_2:'adductor',
+  gym_stepup_cajon_mancuernas:'mh139_step_up_con_mancuernas'
 };
 const CATALOG_HIDDEN_IDS=new Set(Object.keys(CATALOG_DUPLICATE_ALIASES));
 
@@ -9568,7 +9588,10 @@ function visibleExerciseCatalog(){
   return EXERCISE_CATALOG.filter(x=>!CATALOG_HIDDEN_IDS.has(x.id));
 }
 function canonicalExerciseId(id){
-  return CATALOG_DUPLICATE_ALIASES[id]||id;
+  // v8.5 · se consultan las dos tablas de equivalencias (antes la segunda anulaba a la primera)
+  const raw=String(id||'').trim();
+  if(!raw)return id||null;
+  return CATALOG_DUPLICATE_ALIASES[raw]||(typeof EXERCISE_CANONICAL_ID_OVERRIDES!=='undefined'&&EXERCISE_CANONICAL_ID_OVERRIDES[raw])||raw;
 }
 function catalogExerciseById(id){
   const canonical=canonicalExerciseId(id);
@@ -9815,7 +9838,11 @@ function mh164VideoInfo(ex){
   return {id:null,url:'https://www.youtube.com/results?search_query='+encodeURIComponent(query),kind:'search'};
 }
 function mh161VideoId(exerciseId){
-  return MH161_GYM_VIDEOS[canonicalExerciseId(exerciseId)]||MH164_GYM_VIDEO_IDS[canonicalExerciseId(exerciseId)]||null;
+  // v8.5 · también busca el vídeo en las fichas unidas a esta (p. ej. la elíptica de «Sesiones Pares»)
+  const c=canonicalExerciseId(exerciseId);
+  const ids=[c,exerciseId,...Object.keys(CATALOG_DUPLICATE_ALIASES).filter(k=>CATALOG_DUPLICATE_ALIASES[k]===c)];
+  for(const i of ids){const v=MH161_GYM_VIDEOS[i]||MH164_GYM_VIDEO_IDS[i];if(v)return v;}
+  return null;
 }
 function mh161VideoHtml(exerciseId, compact=false){
   const id=mh161VideoId(exerciseId);
@@ -11732,6 +11759,20 @@ function migrateGymFicha3(){
 /* v22.3.165 · Rutina 4 del gimnasio; solo se añade si no existe.
    No se modifica db.entreno, db.rutinaSesiones ni los entrenamientos activos. */
 EXERCISE_CATALOG.push(...[{"id":"gym_stepup_cajon_mancuernas","name":"Subida al cajón con mancuernas","zone":"Pierna","icon":"🦵","tipo":"fuerza","modalidad":"peso_libre","equipment":"Cajón y mancuernas","image":MH_IMG.i127},{"id":"gym_adduccion_cadera_maquina_2","name":"Aducción de cadera en máquina Nº 2","zone":"Pierna","icon":"🦵","tipo":"fuerza","modalidad":"maquina","equipment":"Máquina Nº 2","image":MH_IMG.i128},{"id":"gym_elevaciones_talones_maquina_23","name":"Elevaciones de talones en máquina Nº 23","zone":"Pierna","icon":"🦵","tipo":"fuerza","modalidad":"maquina","equipment":"Máquina Nº 23","image":MH_IMG.i129},{"id":"gym_contraccion_lateral_polea_alta","name":"Contracción lateral en polea alta","zone":"Abdomen","icon":"🎯","tipo":"fuerza","modalidad":"polea","equipment":"Polea alta","image":MH_IMG.i130}]);
+/* v8.5 · Auditoría del catálogo: imágenes que no correspondían al ejercicio.
+   Si hay una imagen correcta en otra ficha se usa esa; si no, se quita y la ficha
+   muestra el dibujo genérico hasta que tenga una imagen propia. */
+(function mh85FixCatalogImages(){
+  const byId=id=>EXERCISE_CATALOG.find(x=>x.id===id);
+  const useImageOf={seated_row:'seated_row_machine',adductor:'gym_adduccion_cadera_maquina_2',mh139_step_up_con_mancuernas:'gym_stepup_cajon_mancuernas'};
+  const removeImage=['military_dumbbell','incline_bar_press','dips','chinup','leg_curl','low_row'];
+  for(const [id,from] of Object.entries(useImageOf)){
+    const x=byId(id),src=byId(from);
+    if(x&&src&&src.image){x.image=src.image;delete x.images;}
+  }
+  for(const id of removeImage){const x=byId(id);if(x){x.image=generateExerciseCardDataUri(x);delete x.images;}}
+})();
+
 const GYM_FICHA_4={"id":"gym_ficha_20261123_rutina_4","nombre":"Gimnasio · Rutina 4 · Tren inferior","source":"gym_screenshots_20261123","favorita":false,"objetivoSemanal":null,"ejercicios":[{"exerciseId":"pares_elliptical","ej":"Elíptica - LifeFitness","tipo":"cardio","series":1,"reps":null,"kg":null,"tiempo":null,"unidadTiempo":"min","duracion":10,"intensidad":"moderada","categoriaManual":"cardio","comentario":"Calentamiento: 10 minutos.","cardioActividad":"eliptica","modalidad":"cardio","equipo":"LifeFitness"},{"exerciseId":"pares_cat_camel","ej":"Cat Camel","tipo":"movilidad","series":1,"reps":15,"kg":null,"tiempo":null,"unidadTiempo":"min","duracion":6,"intensidad":"moderada","categoriaManual":"movilidad","comentario":""},{"exerciseId":"supine_adductor_stretch","ej":"Estiramiento aductores tumbado","tipo":"movilidad","series":1,"reps":15,"kg":null,"tiempo":null,"unidadTiempo":"min","duracion":6,"intensidad":"moderada","categoriaManual":"movilidad","comentario":""},{"exerciseId":"gym_dorsiflexion_derecha_extension","ej":"Dorsiflexión de tobillo derecho con extensión (variante)","tipo":"movilidad","series":1,"reps":14,"kg":null,"tiempo":null,"unidadTiempo":"min","duracion":6,"intensidad":"moderada","categoriaManual":"movilidad","comentario":"7+7 repeticiones. Misma ficha, fotografía e histórico que en la Rutina 2."},{"exerciseId":"nr1_hack_squat_26","ej":"Jaca en máquina Nº 26","tipo":"fuerza","series":3,"reps":8,"kg":null,"tiempo":null,"unidadTiempo":"min","duracion":6,"intensidad":"moderada","categoriaManual":"fuerza","comentario":"Objetivo: 8–10 repeticiones por serie.","repsMin":8,"repsMax":10,"repsLabel":"8–10"},{"exerciseId":"gym_stepup_cajon_mancuernas","ej":"Subida al cajón con mancuernas","tipo":"fuerza","series":3,"reps":8,"kg":null,"tiempo":null,"unidadTiempo":"min","duracion":6,"intensidad":"moderada","categoriaManual":"fuerza","comentario":"Objetivo: 8–10 repeticiones por serie.","repsMin":8,"repsMax":10,"repsLabel":"8–10"},{"exerciseId":"glute_kick","ej":"Patada Glúteo en máquina Nº 5","tipo":"fuerza","series":3,"reps":8,"kg":null,"tiempo":null,"unidadTiempo":"min","duracion":6,"intensidad":"moderada","categoriaManual":"fuerza","comentario":"Objetivo: 8–10 repeticiones por serie. Máquina Nº 5.","repsMin":8,"repsMax":10,"repsLabel":"8–10"},{"exerciseId":"pares_leg_extension_20","ej":"Leg Extension en máquina Nº 20","tipo":"fuerza","series":3,"reps":10,"kg":null,"tiempo":null,"unidadTiempo":"min","duracion":6,"intensidad":"moderada","categoriaManual":"fuerza","comentario":"Objetivo: 10–12 repeticiones por serie.","repsMin":10,"repsMax":12,"repsLabel":"10–12"},{"exerciseId":"gym_adduccion_cadera_maquina_2","ej":"Aducción de cadera en máquina Nº 2","tipo":"fuerza","series":3,"reps":10,"kg":null,"tiempo":null,"unidadTiempo":"min","duracion":6,"intensidad":"moderada","categoriaManual":"fuerza","comentario":"Objetivo: 10–12 repeticiones por serie.","repsMin":10,"repsMax":12,"repsLabel":"10–12"},{"exerciseId":"gym_elevaciones_talones_maquina_23","ej":"Elevaciones de talones en máquina Nº 23","tipo":"fuerza","series":3,"reps":12,"kg":null,"tiempo":null,"unidadTiempo":"min","duracion":6,"intensidad":"moderada","categoriaManual":"fuerza","comentario":"Objetivo: 12 repeticiones por serie. Máquina Nº 23, independiente de la máquina Nº 4."},{"exerciseId":"gym_contraccion_lateral_polea_alta","ej":"Contracción lateral en polea alta","tipo":"fuerza","series":3,"reps":12,"kg":null,"tiempo":null,"unidadTiempo":"min","duracion":6,"intensidad":"moderada","categoriaManual":"fuerza","comentario":"Objetivo: 12 repeticiones por serie."}]};
 const GYM_FICHA_4_KEY='microhealth-gym-ficha-4-v165';
 function migrateGymFicha4(){
