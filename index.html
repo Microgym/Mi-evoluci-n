@@ -3633,14 +3633,14 @@ function mh133CatalogForRequest(message){
  const catalog=typeof visibleExerciseCatalog==='function'?visibleExerciseCatalog():EXERCISE_CATALOG;
  const category=q.includes('movilidad')||q.includes('estiramiento')?'movilidad':q.includes('cardio')?'cardio':q.includes('fuerza')?'fuerza':null;
  const noGear=/\b(?:sin (?:nada de )?(?:material|matrial|materiales|equipo|equipamiento|pesas?|peso|mancuernas)|(?:con|solo|solo con) (?:mi |el )?peso corporal|peso corporal|con mi cuerpo|calistenia|en casa sin nada|sin nada)\b/.test(q);
- const noMachines=noGear||/\b(?:sin maquinas|sin maquina|no use maquina|no usen maquinas|sin aparatos|en casa|sin gimnasio|fuera del gimnasio)\b/.test(q);
+ const noMachines=noGear||/\b(?:sin maquinas|sin maquina|no use maquina|no usen maquinas|sin aparatos|en casa|para casa|de casa|en mi casa|sin gimnasio|fuera del gimnasio)\b/.test(q);
  const wantsBand=/\b(?:con|solo con|y) (?:una |la |mi )?(?:banda|bandas|goma|gomas|minibanda)\b/.test(q);
  let pool=catalog.filter(x=>!category||x.tipo===category);
  const cls=x=>{try{return typeof mhEquipClass==='function'?mhEquipClass(x):null;}catch(e){return null;}};
  if(noGear)pool=pool.filter(x=>{const c=cls(x); return c?(c==='nada'||(wantsBand&&c==='banda')):!/(maquina|polea|cable|eliptica|cinta|remo ergometro|prensa|mancuern|barra|kettlebell|disco|banda)/.test(coachRoutineCleanName([x.modalidad,x.equipment,x.name].join(' ')));});
  else if(noMachines)pool=pool.filter(x=>{const c=cls(x); return c?c!=='maquina':!/(maquina|polea|cable|eliptica|cinta|remo ergometro|prensa)/.test(coachRoutineCleanName([x.modalidad,x.equipment,x.name].join(' ')));});
  const seen=new Set();pool=pool.filter(x=>{const k=coachRoutineCleanName(x.name);if(seen.has(k))return false;seen.add(k);return true;});
- return pool.map(x=>({id:x.id,name:x.name,tipo:x.tipo,material:x.equipment||'Sin material'}));
+ return pool.map(x=>({id:x.id,name:x.name,tipo:x.tipo,zone:x.zone,material:x.equipment||'Sin material'}));
 }
 function mh135AllowsNewExercises(message){
  const q=coachRoutineCleanName(message);
@@ -4020,10 +4020,13 @@ async function sendAssistantMessage(){
   const allowedCatalog=onlyCatalog?mh133CatalogForRequest(message):[];
   const noGearRoutine=!onlyCatalog&&wantsNewRoutine&&mhNoGearRequest(message);
   const gearCatalog=noGearRoutine?mh133CatalogForRequest(message):[];
+  // v9.5: el Worker solo lee los primeros 3.500 caracteres del mensaje. La lista de ejercicios
+  // va en el snapshot (campo catalogoPermitido, al principio) y aquí solo una instrucción corta.
+  const catalogForCoach=noGearRoutine?gearCatalog:onlyCatalog?allowedCatalog:[];
   const catalogInstruction=noGearRoutine
-    ?'RESTRICCIÓN DE MATERIAL: el usuario quiere ejercicios SIN MATERIAL (solo su peso corporal; como mucho colchoneta, pared o una silla). No uses máquinas, poleas, mancuernas, barras, kettlebells, discos, bandas, comba ni pica. Usa preferentemente estos ejercicios de su catálogo, escribiendo el nombre literal: '+gearCatalog.map(x=>x.name).join('; ')+'. Si añades alguno que no esté en la lista, también debe poder hacerse sin ningún material. '
+    ?' || RESTRICCIÓN DE MATERIAL: quiero ejercicios SIN MATERIAL (solo peso corporal; como mucho colchoneta, pared o silla). Nada de máquinas, poleas, mancuernas, barras, kettlebells, discos, bandas, comba ni pica. Usa preferentemente los '+catalogForCoach.length+' ejercicios de DATOS.catalogoPermitido.ejercicios, con su nombre literal. Si añades alguno que no esté, también debe hacerse sin material.'
     :onlyCatalog
-    ?'MODO SOLO CATALOGO. Esta es la lista REAL de ejercicios permitidos, en formato ID|NOMBRE|TIPO|MATERIAL: '+allowedCatalog.map(x=>x.id+'|'+x.name+'|'+x.tipo+(x.material?'|'+x.material:'')).join('; ')+'. Selecciona SOLO nombres literales de esta lista, sin crear nombres nuevos ni sustituir categorías. Escribe los elegidos en una lista numerada (1. Nombre, 2. Nombre). Puedes incluir explicaciones debajo de cada título. Si no hay suficientes ejercicios, dilo explícitamente y no inventes. '
+    ?' || MODO SOLO CATÁLOGO: usa SOLO ejercicios de DATOS.catalogoPermitido.ejercicios (hay '+catalogForCoach.length+', formato «Nombre|zona|material»). Escribe el nombre literal, sin inventar nombres ni sustituir categorías, en lista numerada (1. Nombre, 2. Nombre); puedes explicar debajo de cada título. Hay de sobra: no digas que hay pocos salvo que de verdad no lleguen.'
     :'';
   const coachMessageWithCount=requestedExerciseCount
     ?'INSTRUCCIÓN OBLIGATORIA: incluye EXACTAMENTE '+requestedExerciseCount.count+' ejercicios '+(requestedExerciseCount.perDay?'POR DÍA':'EN TOTAL')+'; no agregues ejercicios adicionales, variantes ni calentamientos en la lista. '+coachMessage
@@ -4040,7 +4043,7 @@ async function sendAssistantMessage(){
       mode:'cors',
       cache:'no-store',
       headers:{'Content-Type':'application/json','Accept':'application/json'},
-      body:JSON.stringify({message:catalogInstruction+datedCoachMessage,snapshot,history,context:{days:temporal.days,start:snapshot.period.start,end:snapshot.period.end,label:temporal.label},coachMode:'coach360',responseGuidance:snapshot.contract}),
+      body:JSON.stringify({message:(datedCoachMessage+catalogInstruction).slice(0,3490),snapshot:catalogForCoach.length?Object.assign({catalogoPermitido:{nota:'Ejercicios del catálogo de Micro Health que puede usar el Coach en esta respuesta.',total:catalogForCoach.length,formato:'Nombre|zona|material (sin=sin material, banda, pesas, maq=máquina/polea, acc=barra/pica/comba)',ejercicios:catalogForCoach.map(x=>{let c='';try{c={nada:'sin',banda:'banda',peso:'pesas',maquina:'maq',accesorio:'acc'}[mhEquipClass({equipment:x.material==='Sin material'?'':x.material,name:x.name})]||'';}catch(e){} return [x.name,x.zone,c].join('|');})}},snapshot):snapshot,history,context:{days:temporal.days,start:snapshot.period.start,end:snapshot.period.end,label:temporal.label},coachMode:'coach360',responseGuidance:snapshot.contract}),
       signal:controller.signal
     });
     const raw=await response.text();
