@@ -489,6 +489,7 @@
 
 <section id="peso">
 <div class="section-page-head"><div class="section-page-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 5h10a4 4 0 0 1 4 4v6a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6V9a4 4 0 0 1 4-4Z"></path><path d="M8.5 9.5a3.5 3.5 0 0 1 7 0"></path><path d="m12 9.5 2.7-1.7"></path></svg></div><div class="section-page-copy"><h2>Peso</h2><p>Mediciones y composición corporal</p></div></div>
+<div id="mhSilhouetteCard" class="card mh-sil-card"></div>
 <details id="weightEntryDetails" class="data-collapsible weight-section-fold"><summary><span class="weight-fold-heading"><span class="mh-i scale" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 5h10a4 4 0 0 1 4 4v6a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6V9a4 4 0 0 1 4-4Z"></path><path d="M8.5 9.5a3.5 3.5 0 0 1 7 0"></path><path d="m12 9.5 2.7-1.7"></path></svg></span><span><b>Añadir medición</b><small>Registra los datos de tu báscula</small></span></span><span class="weight-fold-arrow" aria-hidden="true">▾</span></summary><div class="data-collapsible-body">
 <p class="muted">Puedes rellenar solo los campos que te dé la báscula. Peso es el único obligatorio.</p>
 <div id="weightEditBanner" class="editing-banner" style="display:none">
@@ -20545,4 +20546,88 @@ html body #miDia #mh43-goals .mh168-goal-edit{font-size:11px!important;padding:3
 .mh-wdot.today{box-shadow:0 0 0 2px #1f7a6b inset}
 .mh-wdot.on.today{box-shadow:0 0 0 2px #0b4d43 inset}
 </style>
+
+<script id="mh103-silhouette">
+// v10.3 · Silueta estimada a partir de altura, peso y perímetros (cuello, pecho, cintura, cadera…).
+(function(){
+const num=v=>{const n=Number(String(v??'').replace(',','.'));return Number.isFinite(n)&&n>0?n:null;};
+function isFem(){const g=String(db.profile?.sexo||db.profile?.sex||'').toLowerCase();return g.includes('mujer')||g.includes('female')||g==='f'||g==='femenino';}
+function estimate(peso,H,fem){
+  const bmi=peso/Math.pow(H/100,2);
+  return fem?{cuello:0.4*bmi+23,pecho:1.9*bmi+46,cintura:2.4*bmi+22,cadera:2.0*bmi+52,brazo:0.9*bmi+7.5}
+            :{cuello:0.55*bmi+25,pecho:2.2*bmi+48,cintura:2.6*bmi+20,cadera:1.7*bmi+56,brazo:0.9*bmi+9};
+}
+// Medidas para una fecha: las del registro o, si faltan, la última conocida hasta esa fecha; si no hay, estimadas por IMC.
+function measuresAt(rows,idx,H,fem,pesoOverride){
+  const r=rows[idx]||{}; const peso=pesoOverride||num(r.peso);
+  const est=estimate(peso,H,fem); const out={peso,est:{}};
+  ['cuello','pecho','cintura','cadera','brazo','muslo'].forEach(k=>{
+    let v=null; for(let i=idx;i>=0&&v==null;i--)v=num(rows[i]?.[k]);
+    if(v==null){ if(k==='muslo'){v=null;} else {v=est[k];out.est[k]=true;} }
+    out[k]=v;
+  });
+  if(out.muslo==null){out.muslo=out.cadera*0.58;out.est.muslo=true;}
+  return out;
+}
+function bodySVG(m,H,fem,opts={}){
+  // Medidas en cm → anchos frontales aproximados (sección elíptica).
+  const w=c=>c/2.75;
+  const neck=m.cuello/3.4, chest=w(m.pecho), waist=w(m.cintura), hip=w(m.cadera)*(fem?1.02:0.97);
+  const bmiK=Math.max(0,(m.peso/Math.pow(H/100,2))-22);
+  const shoulder=Math.max(chest*1.05,(fem?0.215:0.245)*H+bmiK*0.5);
+  const arm=w(m.brazo);
+  const Y=f=>f*H, hw=x=>x/2;
+  const y={chin:Y(.125),neck:Y(.15),sh:Y(.185),arm:Y(.235),chest:Y(.27),waist:Y(fem?.385:.40),hip:Y(.49),crotch:Y(.525),knee:Y(.72),calf:Y(.80),ankle:Y(.955),sole:Y(1)};
+  const P=(x,yy)=>x.toFixed(2)+','+yy.toFixed(2);
+  // Tronco (mitad derecha y espejo)
+  const R=[[hw(neck),y.chin],[hw(neck),y.neck],[hw(shoulder)*0.82,y.sh-1.2],[hw(shoulder),y.sh+1.5],[hw(chest)*1.0,y.arm],[hw(chest),y.chest],[hw(waist),y.waist],[hw(hip),y.hip],[hw(hip)*0.9,y.crotch]];
+  const curve=pts=>{let d='M'+P(pts[0][0],pts[0][1]);for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i];const my=(a[1]+b[1])/2;d+=' C'+P(a[0],my)+' '+P(b[0],my)+' '+P(b[0],b[1]);}return d;};
+  const right=curve(R);
+  const leftPts=R.slice().reverse().map(([x,yy])=>[-x,yy]);
+  let left='';for(let i=1;i<leftPts.length;i++){const a=leftPts[i-1],b=leftPts[i];const my=(a[1]+b[1])/2;left+=' C'+P(a[0],my)+' '+P(b[0],my)+' '+P(b[0],b[1]);}
+  const torso=right+' L'+P(-hw(hip)*0.9,y.crotch)+left.replace(/^ C/,' C')+' Z';
+  // Pierna derecha
+  const g=0.8, thigh=Math.min(w(m.muslo)*0.92, hw(hip)*0.97-g), kneeW=fem?9.5:10.5, calfW=Math.max(kneeW,(fem?11:12)+bmiK*0.25), ank=fem?6:6.8;
+  const legOut=[[hw(hip)*0.98,y.hip],[g+thigh,y.crotch+4],[g+(thigh+kneeW)/2,Y(.62)],[g+kneeW,y.knee],[g+calfW,y.calf],[g+ank,y.ankle]];
+  const legIn=[[g+ank*0.25,y.ankle],[g+1.2,y.calf],[g+0.8,y.knee],[g+0.5,Y(.62)],[g,y.crotch]];
+  const leg=curve(legOut)+' L'+P(g+ank+2,y.sole-0.5)+' L'+P(g-0.5,y.sole-0.5)+' L'+P(legIn[0][0],legIn[0][1])+curve(legIn).replace(/^M[^C]+/,'')+' Z';
+  // Brazo derecho
+  const ax=hw(shoulder)-arm*0.35, wristY=Y(.52), wx=ax+arm*0.9+3.5;
+  const armOut=[[hw(shoulder)+0.5,y.sh+1.5],[ax+arm,y.arm+4],[ax+arm*0.92+1.5,Y(.37)],[wx,wristY]];
+  const armIn=[[wx-5,wristY],[ax+arm*0.25+1,Y(.37)],[ax+0.5,y.arm+5],[hw(chest)*0.95,y.arm+1]];
+  const armD=curve(armOut)+' L'+P(wx+0.5,wristY+8)+' L'+P(wx-5.5,wristY+8)+' L'+P(armIn[0][0],armIn[0][1])+curve(armIn).replace(/^M[^C]+/,'')+' Z';
+  const head=`<ellipse cx="0" cy="${(Y(.067)).toFixed(2)}" rx="${(fem?7.6:8.2)}" ry="${(Y(.06)).toFixed(2)}"/>`;
+  const shape=`${head}<path d="${torso}"/><path d="${leg}"/><path d="${leg}" transform="scale(-1,1)"/><path d="${armD}"/><path d="${armD}" transform="scale(-1,1)"/>`;
+  return shape;
+}
+function figure(m,H,fem,label,sub,color,ghost){
+  const shape=bodySVG(m,H,fem);
+  const g=ghost?`<g fill="none" stroke="#9aa9b3" stroke-width="0.6" stroke-dasharray="1.6 1.2">${bodySVG(ghost,H,fem)}</g>`:'';
+  const tag=(k,v)=>`${k} <b>${Math.round(v)}</b>`;
+  const estMark=k=>m.est&&m.est[k]?'*':'';
+  return `<figure class="mh-sil-fig"><svg viewBox="-42 -2 84 ${H+4}" role="img" aria-label="${label}"><defs><linearGradient id="g${color.slice(1)}" x1="0" x2="1"><stop offset="0" stop-color="${color}" stop-opacity=".75"/><stop offset=".5" stop-color="${color}"/><stop offset="1" stop-color="${color}" stop-opacity=".75"/></linearGradient></defs>${g}<g fill="url(#g${color.slice(1)})">${shape}</g></svg>
+  <figcaption><b>${label}</b><small>${sub}</small><span>${tag('Peso',m.peso)} kg</span><span>${tag('Cintura',m.cintura)}${estMark('cintura')} · ${tag('Cadera',m.cadera)}${estMark('cadera')}</span></figcaption></figure>`;
+}
+window.renderMhSilhouette=function(){
+  const host=document.getElementById('mhSilhouetteCard'); if(!host)return;
+  const H=num(db.profile?.alturaCm)||num(db.profile?.altura)||null;
+  const rows=(db.peso||[]).filter(x=>num(x.peso)).slice().sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha)));
+  if(!H||!rows.length){host.innerHTML='<h3>🧍 Tu silueta</h3><p class="muted">Añade tu altura en Datos → Perfil y al menos un peso para ver tu silueta.</p>';return;}
+  const fem=isFem();
+  const first=measuresAt(rows,0,H,fem), now=measuresAt(rows,rows.length-1,H,fem);
+  const goalW=num(typeof weightGoal==='function'?weightGoal():null)||num(db.profile?.pesoObjetivo);
+  let goal=null;
+  if(goalW){const e1=estimate(now.peso,H,fem),e2=estimate(goalW,H,fem);goal={peso:goalW,est:{}};['cuello','pecho','cintura','cadera','brazo'].forEach(k=>goal[k]=Math.max(10,now[k]+(e2[k]-e1[k])));goal.muslo=now.muslo*(goal.cadera/now.cadera);goal.est={cintura:true,cadera:true};}
+  const f=d=>{try{return fechaES(d)}catch(e){return d}};
+  const anyEst=[first,now].some(m=>m.est.cintura||m.est.cadera);
+  host.innerHTML=`<h3>🧍 Tu silueta</h3><p class="muted" style="margin:-4px 0 8px">Dibujo aproximado con tu altura (${H} cm), peso y medidas. La línea discontinua es cómo estabas al empezar.</p>
+  <div class="mh-sil-row">${rows.length>1?figure(first,H,fem,'Al empezar',f(rows[0].fecha),'#9fb3c0'):''}${figure(now,H,fem,'Ahora',f(rows.at(-1).fecha),'#1f7a6b',rows.length>1?first:null)}${goal&&Math.abs(goal.peso-now.peso)>0.5?figure(goal,H,fem,'Objetivo','estimado','#e4ad2d',now):''}</div>
+  <p class="muted" style="font-size:11.5px;margin:6px 0 0">${anyEst?'* Medida estimada con tu peso y altura: añade cintura, cadera y cuello al registrar el peso para que el dibujo sea más fiel. ':''}${goal?'El objetivo es una estimación de cómo cambiarían tus medidas con ese peso.':''}</p>`;
+};
+const st=document.createElement('style');st.textContent=`.mh-sil-card h3{margin:0 0 6px}.mh-sil-row{display:flex;gap:6px;justify-content:space-around;align-items:flex-end}.mh-sil-fig{margin:0;flex:1;max-width:150px;text-align:center}.mh-sil-fig svg{width:100%;height:auto;max-height:260px}.mh-sil-fig figcaption{display:flex;flex-direction:column;gap:1px;font-size:11.5px;color:#41525e}.mh-sil-fig figcaption b{font-size:12.5px;color:#172b39}.mh-sil-fig figcaption small{color:#7a8a95;font-size:10.5px}`;document.head.appendChild(st);
+const run=()=>{try{renderMhSilhouette()}catch(e){console.warn('silueta',e)}};
+if(typeof window.render==='function'){const o=window.render;window.render=function(...a){const r=o.apply(this,a);run();return r;};}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>setTimeout(run,300));else setTimeout(run,300);
+})();
+</script>
 </body></html>
