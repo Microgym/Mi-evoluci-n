@@ -724,7 +724,9 @@
   <button type="button" class="golf-hub-tile" onclick="golfOpenFields()"><span>🗺️</span><strong>Mis campos</strong><small>Recorridos, pars, Course Rating y Slope Rating</small></button>
   <button type="button" class="golf-hub-tile" onclick="golfShowSavedRounds()"><span>📋</span><strong>Mis partidas</strong><small>Historial, tarjetas y PDF</small></button>
   <button type="button" class="golf-hub-tile" onclick="openGolfEvolution()"><span>📈</span><strong>Mi evolución</strong><small>Estadísticas y hándicap estimado</small></button>
+  <button type="button" class="golf-hub-tile" onclick="golfOpenPlayers()"><span>👥</span><strong>Jugadores</strong><small>Tus compañeros, su hándicap y su histórico</small></button>
  </div>
+ <div id="golfPlayersPanel" class="golf-hub-panel" hidden><div class="golf-hub-panel-head"><h3>👥 Jugadores</h3><button type="button" class="secondary" onclick="document.getElementById('golfPlayersPanel').hidden=true">Cerrar</button></div><div id="golfPlayersBody"></div></div>
  <div id="golfSavedRounds" class="golf-hub-panel" hidden><div class="golf-hub-panel-head"><h3>📋 Mis partidas</h3><button type="button" class="secondary" onclick="document.getElementById('golfSavedRounds').hidden=true">Cerrar</button></div><div id="golfSavedRoundsList"></div></div>
  <div id="golfEvolutionHost"></div>
  <p class="golf-hub-footnote">El hándicap que aparece en MicroHealth es una estimación orientativa, no el índice oficial WHS.</p>
@@ -20680,27 +20682,51 @@ function renderSetup(){
   const host=document.getElementById('golfFriendsSetup');if(!host)return;
   const inRound=id=>round.some(f=>f.id===id);
   const list=friends().map(f=>`<div class="gf-row ${inRound(f.id)?'on':''}"><label class="gf-pick"><input type="checkbox" ${inRound(f.id)?'checked':''} onchange="mhGolfFriendToggle('${f.id}',this.checked)"> <b>${esc(f.name)}</b> <span class="gf-sx">${sx(f.sexo)}</span></label>
-    <label class="gf-hcp">Hcp <input type="number" min="0" max="54" step="1" inputmode="numeric" value="${esc(inRound(f.id)?round.find(x=>x.id===f.id).hcp:f.hcp)}" onchange="mhGolfFriendHcp('${f.id}',this.value)"></label>
-    <button type="button" class="gf-del" title="Borrar compañero" onclick="mhGolfFriendDelete('${f.id}')">×</button></div>`).join('');
-  host.innerHTML=`<details class="gf-box" ${friends().length?'open':''}><summary>👥 Compañeros de partida ${round.length?`<span class="gf-count">${round.length} jugando</span>`:''}</summary>
-    <p class="muted" style="margin:4px 0 8px;font-size:12.5px">Marca quién juega contigo. Sus puntos se calculan con su hándicap (puedes cambiarlo para esta partida).</p>
-    ${list||'<p class="muted" style="font-size:13px">Aún no tienes compañeros guardados.</p>'}
-    <div class="gf-add"><input id="gfName" placeholder="Nombre" maxlength="30"><input id="gfHcp" type="number" min="0" max="54" step="1" inputmode="numeric" placeholder="Hcp"><select id="gfSexo"><option value="hombre">♂ Hombre</option><option value="mujer">♀ Mujer</option></select><button type="button" onclick="mhGolfFriendAdd()">+ Añadir</button></div>
-  </details>`;
+    ${inRound(f.id)?`<label class="gf-hcp">Hcp hoy <input type="number" min="0" max="54" step="1" inputmode="numeric" value="${esc(round.find(x=>x.id===f.id).hcp)}" onchange="mhGolfRoundHcp('${f.id}',this.value)"></label>`:`<span class="gf-hcp-ro">hcp ${esc(f.hcp)}</span>`}</div>`).join('');
+  host.innerHTML=`<div class="gf-box"><div class="gf-title">👥 ¿Quién juega contigo? ${round.length?`<span class="gf-count">${round.length}</span>`:''}</div>
+    ${list||'<p class="muted" style="font-size:13px;margin:6px 0">Aún no has creado jugadores. Créalos en <b>Golf → 👥 Jugadores</b> y aquí solo tendrás que marcarlos.</p>'}
+    ${friends().length?'<p class="muted" style="font-size:11.5px;margin:6px 0 0">Para crear, editar o borrar jugadores: Golf → 👥 Jugadores.</p>':''}</div>`;
 }
-window.mhGolfFriendAdd=function(){
-  const n=document.getElementById('gfName')?.value.trim(),h=Number(document.getElementById('gfHcp')?.value),sx=document.getElementById('gfSexo')?.value||'hombre';
-  if(!n)return alert('Escribe el nombre del compañero.');
-  if(!Number.isFinite(h)||h<0||h>54)return alert('Indica un hándicap entre 0 y 54.');
-  const f={id:'gf'+Date.now().toString(36),name:n,hcp:Math.round(h),sexo:sx};friends().push(f);
-  round.push({...f,scores:{}});saveDb();persist();renderSetup();
-};
 window.mhGolfFriendToggle=function(id,on){const f=friends().find(x=>x.id===id);if(!f)return;
-  if(on&&!round.some(x=>x.id===id)){if(round.length>=7)return alert('Máximo 7 compañeros por partida.');round.push({...f,scores:{}});}
+  if(on&&!round.some(x=>x.id===id)){if(round.length>=7)return alert('Máximo 7 compañeros por partida.');round.push({id:f.id,name:f.name,hcp:f.hcp,sexo:f.sexo,scores:{}});}
   if(!on){const r=round.find(x=>x.id===id);if(r&&Object.values(r.scores||{}).some(a=>(a||[]).some(v=>v!==''&&v!=null))&&!confirm('Tiene golpes anotados en esta partida. ¿Quitarlo?')){renderSetup();return;}round=round.filter(x=>x.id!==id);}
   persist();renderSetup();};
-window.mhGolfFriendHcp=function(id,v){const n=Math.max(0,Math.min(54,Math.round(Number(v)||0)));const f=friends().find(x=>x.id===id);if(f)f.hcp=n;const r=round.find(x=>x.id===id);if(r)r.hcp=n;saveDb();persist();try{golfRenderHoleScreen();}catch(e){}};
-window.mhGolfFriendDelete=function(id){const f=friends().find(x=>x.id===id);if(!f||!confirm('¿Borrar a '+f.name+' de tus compañeros? Las partidas ya guardadas no cambian.'))return;db.golfFriends=friends().filter(x=>x.id!==id);round=round.filter(x=>x.id!==id);saveDb();persist();renderSetup();};
+// Hándicap solo para esta partida (el del jugador no cambia).
+window.mhGolfRoundHcp=function(id,v){const n=Math.max(0,Math.min(54,Math.round(Number(v)||0)));const r=round.find(x=>x.id===id);if(r)r.hcp=n;persist();try{golfRenderHoleScreen();}catch(e){}};
+// ===== Gestión de jugadores (Golf → Jugadores) =====
+function playerHistory(id){
+  return (db.entreno||[]).map((r,i)=>({r,i})).filter(({r})=>r&&r.deporte==='golf'&&Array.isArray(r.golfAmigos)&&r.golfAmigos.some(a=>a.id===id))
+    .map(({r,i})=>{const a=r.golfAmigos.find(x=>x.id===id);const course=(()=>{try{return golfCourseMap()[r.golfCourseId||'escorpion']?.name||r.golfClub||'';}catch(e){return r.golfClub||'';}})();
+      return {i,fecha:r.fecha,course,holes:(r.golfTarjeta||[]).length,pts:a.stableford,golpes:a.golpes,hcp:a.hcp,yo:r.golfStableford};})
+    .sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha)));
+}
+const fdate=d=>{try{return fechaES(d)}catch(e){return d}};
+function renderPlayers(openId){
+  const host=document.getElementById('golfPlayersBody');if(!host)return;
+  const cards=friends().map(f=>{const h=playerHistory(f.id);const pts=h.filter(x=>x.pts!=null);const avg=pts.length?Math.round(pts.reduce((a,x)=>a+x.pts,0)/pts.length*10)/10:null;
+    const best=pts.length?Math.max(...pts.map(x=>x.pts)):null;
+    const rows=h.map(x=>`<tr><td>${fdate(x.fecha)}</td><td>${esc(x.course)}${x.holes?` <small>(${x.holes} h)</small>`:''}</td><td><b>${x.pts??'—'}</b></td><td>${x.golpes??'—'}</td><td>${x.yo??'—'}</td><td><button type="button" class="gp-link" onclick="golfOpenCardViewer(${x.i})">Tarjeta</button></td></tr>`).join('');
+    return `<div class="gp-card" id="gp_${f.id}">
+      <div class="gp-head"><div><b>${esc(f.name)}</b> <span class="gf-sx">${sx(f.sexo)} ${f.sexo==='mujer'?'Mujer':'Hombre'}</span><div class="gp-sub">Hándicap <b>${esc(f.hcp)}</b> · ${h.length} partida${h.length===1?'':'s'}${avg!=null?` · media <b>${avg}</b> pts · mejor <b>${best}</b>`:''}</div></div>
+      <div class="gp-btns"><button type="button" onclick="golfEditPlayer('${f.id}')">✏️</button><button type="button" onclick="golfDeletePlayer('${f.id}')">🗑️</button></div></div>
+      <details ${openId===f.id?'open':''}><summary>📊 Histórico</summary>${h.length?`<div class="golf-score-scroll"><table class="gp-table"><tr><th>Fecha</th><th>Campo</th><th>Pts</th><th>Golpes</th><th>Yo</th><th></th></tr>${rows}</table></div>`:'<p class="muted" style="font-size:13px">Todavía no ha jugado ninguna partida guardada contigo.</p>'}</details>
+    </div>`;}).join('');
+  host.innerHTML=`${cards||'<p class="muted">Aún no tienes jugadores.</p>'}
+    <div class="gp-new"><h4 id="gpFormTitle">➕ Nuevo jugador</h4><input type="hidden" id="gpEditId">
+      <div class="gf-add"><input id="gpName" placeholder="Nombre" maxlength="30"><input id="gpHcp" type="number" min="0" max="54" step="1" inputmode="numeric" placeholder="Hcp"><select id="gpSexo"><option value="hombre">♂ Hombre</option><option value="mujer">♀ Mujer</option></select><button type="button" onclick="golfSavePlayer()">Guardar</button></div>
+      <button type="button" id="gpCancel" class="gp-link" hidden onclick="renderGolfPlayers()">Cancelar edición</button></div>`;
+}
+window.renderGolfPlayers=renderPlayers;
+window.golfOpenPlayers=function(){if(typeof window.mh23Open==='function')window.mh23Open('golf');const p=document.getElementById('golfPlayersPanel');if(!p)return;p.hidden=false;renderPlayers();requestAnimationFrame(()=>p.scrollIntoView({block:'start',behavior:'smooth'}));};
+window.golfSavePlayer=function(){
+  const id=document.getElementById('gpEditId').value,n=document.getElementById('gpName').value.trim(),h=Number(document.getElementById('gpHcp').value),x=document.getElementById('gpSexo').value;
+  if(!n)return alert('Escribe el nombre.');if(!Number.isFinite(h)||h<0||h>54||document.getElementById('gpHcp').value==='')return alert('Indica un hándicap entre 0 y 54.');
+  if(id){const f=friends().find(z=>z.id===id);if(f){f.name=n;f.hcp=Math.round(h);f.sexo=x;}}
+  else friends().push({id:'gf'+Date.now().toString(36),name:n,hcp:Math.round(h),sexo:x});
+  saveDb();renderPlayers();renderSetup();
+};
+window.golfEditPlayer=function(id){const f=friends().find(z=>z.id===id);if(!f)return;document.getElementById('gpEditId').value=id;document.getElementById('gpName').value=f.name;document.getElementById('gpHcp').value=f.hcp;document.getElementById('gpSexo').value=f.sexo||'hombre';document.getElementById('gpFormTitle').textContent='✏️ Editar '+f.name;document.getElementById('gpCancel').hidden=false;document.getElementById('gpName').scrollIntoView({block:'center',behavior:'smooth'});document.getElementById('gpName').focus();};
+window.golfDeletePlayer=function(id){const f=friends().find(z=>z.id===id);if(!f||!confirm('¿Borrar a '+f.name+'? Sus partidas guardadas no se borran.'))return;db.golfFriends=friends().filter(z=>z.id!==id);round=round.filter(z=>z.id!==id);saveDb();persist();renderPlayers();renderSetup();};
 function persist(){if(db.golfDraft){db.golfDraft.friends=JSON.parse(JSON.stringify(round));saveDb();}}
 // Pantalla de cada hoyo: una fila por compañero con − golpes + y sus puntos.
 function friendsHole(){
@@ -20741,7 +20767,7 @@ if(typeof oRender==='function')window.golfRenderCardViewer=function(...a){const 
   const sec=document.createElement('div');sec.className='gf-card';sec.innerHTML=`<h3>👥 Partida con compañeros</h3><p class="gf-rank">🏆 ${rank}</p><div class="golf-score-scroll"><table class="gf-table">${head}${body}${tot}</table></div><p class="muted" style="font-size:11.5px">En cada casilla: golpes · puntos Stableford con el hándicap de cada jugador.</p>`;
   host.appendChild(sec);
 }catch(e){console.warn(e);}return r;};
-const css=document.createElement('style');css.textContent=`.golf-friends-setup{margin:8px 0}.gf-box{border:1px solid #d6e3e0;border-radius:12px;padding:8px 10px;background:#f8fbfa}.gf-box>summary{font-weight:700;cursor:pointer}.gf-count{margin-left:6px;background:#1f7a6b;color:#fff;border-radius:999px;padding:1px 8px;font-size:12px}.gf-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #e6eeec}.gf-row.on{background:#eef8f3}.gf-pick{flex:1;display:flex;align-items:center;gap:6px;margin:0}.gf-sx{color:#5a6b74}.gf-hcp{display:flex;align-items:center;gap:4px;margin:0;font-size:12px}.gf-hcp input{width:58px;padding:6px}.gf-del{border:0;background:none;color:#b33;font-size:20px;cursor:pointer}.gf-add{display:grid;grid-template-columns:1fr 64px 104px auto;gap:6px;margin-top:8px}.gf-add input,.gf-add select{padding:8px;min-width:0}.gf-add button{border-radius:10px;border:1px solid #1f7a6b;background:#1f7a6b;color:#fff;font-weight:700;padding:0 10px}.gf-hole{margin-top:12px;border-top:2px solid #e2ece9;padding-top:10px}.gf-hole h4{margin:0 0 6px}.gf-hole-row{display:grid;grid-template-columns:1fr auto 52px 38px;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid #eef3f2}.gf-who small{display:block;color:#5a6b74;font-size:11.5px}.gf-step{display:flex;align-items:center;gap:4px}.gf-step button{width:38px;height:38px;border-radius:10px;border:1px solid #cfdce0;background:#fff;font-size:20px;font-weight:700}.gf-val{min-width:28px;text-align:center;font-size:20px;font-weight:800}.gf-pts{text-align:right;font-size:13px;color:#1f7a6b}.gf-lift{width:36px;height:36px;border-radius:10px;border:1px solid #e3c9a0;background:#fff}.gf-lift.on{background:#f4e3c3}.gf-board{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:8px;font-size:13px;background:#f4fbf8;border-radius:10px;padding:8px}.gf-board b:first-child{width:100%}.gf-board .me{color:#1f7a6b;font-weight:700}.gf-card{margin-top:14px}.gf-rank{font-weight:700}.gf-table{border-collapse:collapse;font-size:12.5px;min-width:100%}.gf-table th,.gf-table td{border:1px solid #e2ece9;padding:4px 6px;text-align:center}.gf-table small{color:#5a6b74}.gf-tot td{background:#f2f8f6}`;document.head.appendChild(css);
+const css=document.createElement('style');css.textContent=`.golf-friends-setup{margin:8px 0}.gf-box{border:1px solid #d6e3e0;border-radius:12px;padding:8px 10px;background:#f8fbfa}.gf-title{font-weight:700;margin-bottom:4px}.gf-hcp-ro{font-size:12px;color:#5a6b74}.gp-card{border:1px solid #dde8e5;border-radius:12px;padding:10px;margin-bottom:8px;background:#fff}.gp-head{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}.gp-sub{font-size:12.5px;color:#41525e;margin-top:2px}.gp-btns{display:flex;gap:4px}.gp-btns button{border:1px solid #d6e3e0;background:#fff;border-radius:8px;padding:5px 8px}.gp-card details{margin-top:6px}.gp-card summary{cursor:pointer;font-weight:600;color:#1f7a6b}.gp-table{border-collapse:collapse;width:100%;font-size:12.5px;margin-top:6px}.gp-table th,.gp-table td{border-bottom:1px solid #eef3f2;padding:5px 4px;text-align:left}.gp-link{border:0;background:none;color:#1f7a6b;font-weight:700;text-decoration:underline;cursor:pointer;padding:0}.gp-new{margin-top:10px;border-top:1px dashed #d6e3e0;padding-top:8px}.gp-new h4{margin:0 0 6px}.gf-count{margin-left:6px;background:#1f7a6b;color:#fff;border-radius:999px;padding:1px 8px;font-size:12px}.gf-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #e6eeec}.gf-row.on{background:#eef8f3}.gf-pick{flex:1;display:flex;align-items:center;gap:6px;margin:0}.gf-sx{color:#5a6b74}.gf-hcp{display:flex;align-items:center;gap:4px;margin:0;font-size:12px}.gf-hcp input{width:58px;padding:6px}.gf-del{border:0;background:none;color:#b33;font-size:20px;cursor:pointer}.gf-add{display:grid;grid-template-columns:1fr 64px 104px auto;gap:6px;margin-top:8px}.gf-add input,.gf-add select{padding:8px;min-width:0}.gf-add button{border-radius:10px;border:1px solid #1f7a6b;background:#1f7a6b;color:#fff;font-weight:700;padding:0 10px}.gf-hole{margin-top:12px;border-top:2px solid #e2ece9;padding-top:10px}.gf-hole h4{margin:0 0 6px}.gf-hole-row{display:grid;grid-template-columns:1fr auto 52px 38px;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid #eef3f2}.gf-who small{display:block;color:#5a6b74;font-size:11.5px}.gf-step{display:flex;align-items:center;gap:4px}.gf-step button{width:38px;height:38px;border-radius:10px;border:1px solid #cfdce0;background:#fff;font-size:20px;font-weight:700}.gf-val{min-width:28px;text-align:center;font-size:20px;font-weight:800}.gf-pts{text-align:right;font-size:13px;color:#1f7a6b}.gf-lift{width:36px;height:36px;border-radius:10px;border:1px solid #e3c9a0;background:#fff}.gf-lift.on{background:#f4e3c3}.gf-board{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:8px;font-size:13px;background:#f4fbf8;border-radius:10px;padding:8px}.gf-board b:first-child{width:100%}.gf-board .me{color:#1f7a6b;font-weight:700}.gf-card{margin-top:14px}.gf-rank{font-weight:700}.gf-table{border-collapse:collapse;font-size:12.5px;min-width:100%}.gf-table th,.gf-table td{border:1px solid #e2ece9;padding:4px 6px;text-align:center}.gf-table small{color:#5a6b74}.gf-tot td{background:#f2f8f6}`;document.head.appendChild(css);
 setTimeout(()=>{try{renderSetup();}catch(e){}},800);
 })();
 </script>
