@@ -41,6 +41,8 @@
 
 
 
+
+
 </head>
 <body>
 <div id="mh111-boot" role="status" aria-label="Abriendo MicroHealth">
@@ -5261,6 +5263,13 @@ function weeklyWorkoutSessions(){
   return {count:keys.size,items:labels,start,end};
 }
 
+// v10.2: días de la semana con punto relleno si entrenaste (más compacto que la lista de fechas).
+function mhWeekDots(items){
+  const done=new Set((items||[]).map(x=>String(x.fecha)));
+  const now=new Date(); const dow=(now.getDay()+6)%7; const mon=new Date(now.getFullYear(),now.getMonth(),now.getDate()-dow);
+  const pad=n=>String(n).padStart(2,'0'); const todayK=now.getFullYear()+'-'+pad(now.getMonth()+1)+'-'+pad(now.getDate());
+  return '<span class="mh-wdots">'+['L','M','X','J','V','S','D'].map((l,i)=>{const d=new Date(mon.getFullYear(),mon.getMonth(),mon.getDate()+i);const k=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());return `<span class="mh-wdot${done.has(k)?' on':''}${k===todayK?' today':''}" title="${k}">${l}</span>`;}).join('')+'</span>';
+}
 function renderWeeklyWorkoutGoal(){
   const pctEl=document.getElementById('weeklyWorkoutPct');
   const textEl=document.getElementById('weeklyWorkoutText');
@@ -5275,27 +5284,23 @@ function renderWeeklyWorkoutGoal(){
   // Siempre mostramos el resultado semanal, aunque el objetivo todavía no esté definido.
   if(target<=0){
     pctEl.textContent=String(w.count);
-    textEl.textContent=`${w.count} entrenamiento${w.count===1?'':'s'} esta semana · objetivo no definido`;
+    textEl.innerHTML=`<b>${w.count}</b> entreno${w.count===1?'':'s'} esta semana <small style="font-weight:500;opacity:.7">· sin objetivo</small>`;
     bar.style.width='0%';
     const ring=document.getElementById('weeklyWorkoutRing'); if(ring)ring.style.setProperty('--pct','0deg');
     if(datesEl){
-      datesEl.textContent=w.items.length
-        ? 'Realizados: '+w.items.map(x=>fechaES(x.fecha)+(x.hora?' '+x.hora:'')).join(' · ')+' · Define el objetivo en Datos.'
-        : 'Todavía no hay entrenamientos esta semana · Define el objetivo en Datos.';
+      datesEl.innerHTML=mhWeekDots(w.items);
     }
     return;
   }
 
   const pct=Math.round((w.count/target)*100);
   pctEl.textContent=pct+'%';
-  textEl.innerHTML=`<b>${w.count} de ${target}</b> entrenamiento${target===1?'':'s'} esta semana`;
+  textEl.innerHTML=`<b>${w.count} de ${target}</b> entrenos esta semana`;
   bar.style.width=Math.min(100,Math.max(0,pct))+'%';
   const ring=document.getElementById('weeklyWorkoutRing'); if(ring)ring.style.setProperty('--pct',(Math.min(100,Math.max(0,pct))*3.6)+'deg');
 
   if(datesEl){
-    datesEl.textContent=w.items.length
-      ? 'Realizados: '+w.items.map(x=>fechaES(x.fecha)+(x.hora?' '+x.hora:'')).join(' · ')
-      : 'Todavía no hay entrenamientos registrados esta semana.';
+    datesEl.innerHTML=mhWeekDots(w.items);
   }
 }
 
@@ -17825,18 +17830,22 @@ function reminderKey(m,date,time){return date+'|'+m.id+'|'+time}
 function showReminder(){
  if(document.visibilityState!=='visible'){reminder.hidden=true;activeReminder=null;return}
  const date=today(),time=nowTime(),timestamp=Date.now();
+ // v10.2: el aviso aparece desde 30 min antes de la hora y sigue hasta que respondas.
+ const soon=(()=>{const n=new Date(Date.now()+30*60000);return n.toDateString()===new Date().toDateString()?String(n.getHours()).padStart(2,'0')+':'+String(n.getMinutes()).padStart(2,'0'):'23:59';})();
  // Si hay varias tomas pendientes, se muestran una a una.
  const pending=db.medications.filter(m=>due(m,date)).flatMap(m=>timesOf(m).map(doseTime=>({m,doseTime})))
-  .filter(({m,doseTime})=>doseTime<=time&&!eventFor(m.id,date,doseTime)&&timestamp>=(postponed.get(reminderKey(m,date,doseTime))||0))
+  .filter(({m,doseTime})=>doseTime<=soon&&!eventFor(m.id,date,doseTime)&&timestamp>=(postponed.get(reminderKey(m,date,doseTime))||0))
   .sort((a,b)=>a.doseTime.localeCompare(b.doseTime));
  if(!pending.length){reminder.hidden=true;activeReminder=null;return}
  // Conservar la misma toma en pantalla para evitar saltos entre recordatorios.
  const current=pending.find(({m,doseTime})=>reminderKey(m,date,doseTime)===activeReminder)||pending[0];
  const {m,doseTime}=current,key=reminderKey(m,date,doseTime);
- if(!reminder.hidden&&activeReminder===key)return;
+ if(!reminder.hidden&&activeReminder===key&&doseTime<=time&&reminder.dataset.early!=='1')return;
+ reminder.dataset.early=doseTime>time?'1':'0';
  activeReminder=key;reminder.replaceChildren();
  const head=el('div',undefined,'mh27-head'),left=el('div');
- left.append(el('div','💊 Tienes una toma pendiente','mh27-title'),el('div',doseTime+' · '+medLabel(m),'mh27-sub'));
+ const early=doseTime>time; const mins=early?((Number(doseTime.slice(0,2))*60+Number(doseTime.slice(3,5)))-(Number(time.slice(0,2))*60+Number(time.slice(3,5)))):0;
+ left.append(el('div',early?('💊 Toma a las '+doseTime+' · en '+mins+' min'):'💊 Tienes una toma pendiente','mh27-title'),el('div',doseTime+' · '+medLabel(m),'mh27-sub'));
  head.append(left,button('×',()=>{postponed.set(key,Date.now()+10*60*1000);reminder.hidden=true;activeReminder=null;showReminder()},'mh27-close'));
  const actions=el('div',undefined,'mh27-actions');
  actions.append(button('✓ Ya lo he tomado',()=>{if(setStatus(m,doseTime,'taken')){activeReminder=null;showReminder()}},'mh27-primary'));
@@ -18444,7 +18453,10 @@ function renderDose(id){
  // En «Mi día» solo se muestra una toma cuya fecha sea hoy.
  // Farmacia mantiene la vista de futuras tomas tal como estaba.
  if(id==='mh47-day-dose'){
-  box.hidden=!d||d.date!==today();
+  // v10.2: en Mi día solo aparece desde 30 min antes de la hora y hasta que marques la toma.
+  const nowD=new Date(),nowMin=nowD.getHours()*60+nowD.getMinutes();
+  const dMin=d&&d.time?Number(d.time.slice(0,2))*60+Number(d.time.slice(3,5)):0;
+  box.hidden=!d||d.date!==today()||nowMin<dMin-30;
   if(box.hidden){box.replaceChildren();return;}
  }else box.hidden=false;
  box.replaceChildren();box.append(node('h3','💊 Próxima toma pendiente'));
@@ -18481,6 +18493,7 @@ let removeOnSave=false;
 function clearForm(){el('mh47-appointment-form').reset();el('mh47-appointment-id').value='';removeOnSave=false;el('mh55-file-status').textContent='Puedes adjuntar una imagen o un PDF (máximo 8 MB). Se guarda en este dispositivo.';el('mh55-remove-file').hidden=true}
 function renderList(){const list=el('mh47-appointment-list');if(!list)return;list.replaceChildren();const a=loadAppointments().sort((x,y)=>(x.date+'T'+x.time).localeCompare(y.date+'T'+y.time));if(!a.length){list.append(node('p','Todavía no has guardado ninguna cita.'));return}for(const ap of a){const row=node('div',undefined,'mh47-appt-row');row.append(node('strong',fmt(ap.date)+' · '+ap.time+' · '+safe(ap.doctor)),node('p',safe(ap.specialty)+(ap.address?' · '+safe(ap.address):'')),node('p',attendanceLabel(ap.attendance)));if(ap.observations)row.append(node('p','📝 Observaciones: '+ap.observations));if(ap.prescriptionName){const doc=node('button','📎 Ver receta: '+ap.prescriptionName);doc.type='button';doc.addEventListener('click',async()=>{try{const file=await getFile(ap.id);if(!file){alert('No se encuentra el archivo de esta receta en este dispositivo.');return}const url=URL.createObjectURL(file);const link=document.createElement('a');link.href=url;link.target='_blank';link.rel='noopener';link.download=file.name||ap.prescriptionName;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000)}catch(e){alert('No se pudo abrir la receta adjunta.')}});row.append(doc)}const acts=node('div');const edit=node('button','Editar');edit.type='button';edit.addEventListener('click',()=>{clearForm();el('mh47-appointment-id').value=ap.id;el('mh47-doctor').value=ap.doctor;el('mh47-specialty').value=ap.specialty;el('mh47-address').value=ap.address||'';el('mh47-date').value=ap.date;el('mh47-time').value=ap.time;el('mh55-attendance').value=ap.attendance||'pending';el('mh55-observations').value=ap.observations||'';el('mh55-file-status').textContent=ap.prescriptionName?'Receta guardada: '+ap.prescriptionName:'No hay receta adjunta.';el('mh55-remove-file').hidden=!ap.prescriptionName;el('mh47-appointment-form').scrollIntoView({behavior:'smooth',block:'nearest'})});const del=node('button','Eliminar');del.type='button';del.addEventListener('click',async()=>{if(!confirm('¿Eliminar esta cita médica y su receta adjunta?'))return;try{await removeFile(ap.id)}catch(e){console.warn('No se pudo eliminar el archivo',e)}saveAppointments(loadAppointments().filter(x=>x.id!==ap.id))});acts.append(edit,del);row.append(acts);list.append(row)}}
 
+setInterval(()=>{try{if(document.visibilityState==='visible')renderDose('mh47-day-dose')}catch(e){}},60000);
 function refresh(){renderDose('mh47-pharmacy-dose');renderDose('mh47-day-dose');renderAppointment('mh47-pharmacy-appointment',true);renderAppointment('mh47-day-appointment',false);renderList()}
 function saveAppointments(a){try{localStorage.setItem(AKEY,JSON.stringify(a));refresh()}catch(e){alert('No se pudo guardar la cita. Revisa el almacenamiento del dispositivo.')}}
 function init(){const form=el('mh47-appointment-form');if(!form)return;el('mh55-remove-file').addEventListener('click',()=>{removeOnSave=true;el('mh55-prescription').value='';el('mh55-file-status').textContent='La receta se quitará al guardar los cambios.';el('mh55-remove-file').hidden=true});form.addEventListener('submit',async ev=>{ev.preventDefault();const submit=form.querySelector('[type="submit"]');if(submit.disabled)return;const id=el('mh47-appointment-id').value||'c'+Date.now()+Math.random().toString(36).slice(2);const a=loadAppointments(),i=a.findIndex(x=>x.id===id),old=i>=0?a[i]:{};const ap={...old,id,doctor:safe(el('mh47-doctor').value),specialty:safe(el('mh47-specialty').value),address:safe(el('mh47-address').value),date:el('mh47-date').value,time:el('mh47-time').value,attendance:el('mh55-attendance').value,observations:safe(el('mh55-observations').value)};if(!ap.doctor||!ap.specialty||!ap.date||!ap.time)return;if(ap.date<today()&&i<0&&!confirm('Esta cita está en el pasado. ¿Guardar igualmente?'))return;const file=el('mh55-prescription').files[0];if(file&&(!(/^(image\/|application\/pdf$)/.test(file.type))||file.size>8*1024*1024)){alert('La receta debe ser una imagen o un PDF de máximo 8 MB.');return}submit.disabled=true;try{if(file){await putFile(id,file);ap.prescriptionName=file.name}else if(removeOnSave){await removeFile(id);delete ap.prescriptionName}if(i<0)a.push(ap);else a[i]=ap;saveAppointments(a);clearForm()}catch(e){alert('No se pudo guardar la receta. Comprueba el espacio disponible en el dispositivo. No se han guardado los cambios.')}finally{submit.disabled=false}});el('mh47-cancel').addEventListener('click',clearForm);refresh();document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});window.addEventListener('focus',refresh);window.addEventListener('pageshow',refresh);window.addEventListener('storage',refresh);document.addEventListener('mh-medication-updated',refresh);setInterval(refresh,60000);
@@ -20507,4 +20520,29 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 </script>
 
 <script src="mh-plan.js"></script>
+<style id="mh102-compact-goals">
+/* v10.2: «Mi peso y mis objetivos» más compacto */
+html body #miDia #mh43-goals .home-weight-card{padding:12px 14px!important;gap:10px!important;min-height:0!important;align-items:center}
+html body #miDia #mh43-goals .home-weight-card .home-big{font-size:26px!important;line-height:1.1!important}
+html body #miDia #mh43-goals .home-weight-card .home-goal-number{font-size:20px!important;line-height:1.15!important}
+html body #miDia #mh43-goals .home-weight-card small{font-size:11.5px!important;margin:0!important}
+html body #miDia #mh43-goals .home-weight-change{font-size:12px!important;padding:2px 6px!important;margin-top:3px!important;line-height:1.3!important}
+html body #miDia #mh43-goals .home-weight-change.secondary{display:none!important}
+html body #miDia #mh43-goals #homeWeightGoalLeft{font-size:11.5px!important;margin-top:3px!important;line-height:1.3!important}
+html body #miDia #mh43-goals .mh168-weight-stages{font-size:11px!important;margin-top:2px!important}
+html body #miDia #mh43-goals .home-mini-progress{margin:5px 0 2px!important;height:6px!important}
+html body #miDia #mh43-goals .home-week-card{padding:10px 14px!important;min-height:0!important;align-items:center}
+html body #miDia #mh43-goals .home-week-card small{font-size:11.5px!important}
+html body #miDia #mh43-goals .home-week-text{font-size:16px!important;line-height:1.25!important;margin:2px 0 6px!important}
+html body #miDia #mh43-goals .week-goal-progress{height:6px!important;margin:0 0 6px!important}
+html body #miDia #mh43-goals .home-ring{width:48px!important;height:48px!important;min-width:48px!important}
+html body #miDia #mh43-goals .home-ring span{font-size:13px!important}
+html body #miDia #mh43-goals .mh23-home-goals-card{padding:10px 14px!important;min-height:0!important}
+html body #miDia #mh43-goals .mh168-goal-edit{font-size:11px!important;padding:3px 8px!important;margin-top:4px!important;min-height:0!important;border-radius:8px!important}
+.mh-wdots{display:flex;gap:5px}
+.mh-wdot{width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:700;color:#7a8a95;background:#eef3f4}
+.mh-wdot.on{background:#1f7a6b;color:#fff}
+.mh-wdot.today{box-shadow:0 0 0 2px #1f7a6b inset}
+.mh-wdot.on.today{box-shadow:0 0 0 2px #0b4d43 inset}
+</style>
 </body></html>
