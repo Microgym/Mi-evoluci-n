@@ -12397,14 +12397,32 @@ function ensureSetData(ex){
    reps:last.reps??null,kg:last.kg??null,tiempo:last.tiempo??null,unidadTiempo:last.unidadTiempo||'min',
    _fromPreviousKg:false,_fromPreviousReps:false,_fromPreviousTiempo:false,_fromPreviousUnidad:false
  });
- ex.series=ex.sets.length;save();renderRoutines();populateManualRoutineSelect();
+ ex.series=ex.sets.length;mhRerenderKeepOpen(i);
 }
 function removeRoutineSet(i,j){
  try{captureActiveRoutineInputs()}catch(e){}
  const a=db.rutinaActiva;if(!a||!a.items[i])return;
  const ex=a.items[i];ensureSetData(ex);
  if(ex.sets.length<=1)return alert('El ejercicio debe conservar al menos una serie.');
- ex.sets.splice(j,1);ex.series=ex.sets.length;save();renderRoutines();populateManualRoutineSelect();
+ ex.sets.splice(j,1);ex.series=ex.sets.length;mhRerenderKeepOpen(i);
+}
+// v10.1: al añadir o quitar una serie se vuelve a pintar la rutina, pero el ejercicio sigue abierto.
+function mhRerenderKeepOpen(i){
+ try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){}
+ const y=window.scrollY;
+ renderRoutines(); try{populateManualRoutineSelect();}catch(e){}
+ const el=document.querySelector(`details.active-routine-item[data-routine-index="${i}"]`);
+ if(el){ el.open=true; try{handleActiveRoutineToggle(el,i);}catch(e){} }
+ window.scrollTo(0,y);
+ setTimeout(()=>{ if(el&&!el.open){el.open=true;} const last=el&&el.querySelectorAll('input[id^="setKg_"],input[id^="setReps_"]'); if(last&&last.length){try{last[last.length-1].scrollIntoView({block:'nearest'});}catch(e){}} },30);
+ // Lo guardado en el dispositivo ya está al día; la nube se sincroniza al validar el ejercicio.
+}
+// v10.1: validar desde la lista, sin abrir el ejercicio (usa los valores que ya aparecen: los de tu última vez).
+function mhQuickSetsText(ex){try{ensureSetData(ex);const has=v=>v!=null&&v!=='';const st=(ex.sets||[]).filter(x=>has(x.kg)||has(x.reps)||has(x.tiempo));if(!st.length)return '';const f=st[0];const same=st.every(x=>String(x.kg)===String(f.kg)&&String(x.reps)===String(f.reps));if(!same)return st.length+' series';if(has(f.reps))return st.length+'×'+f.reps+(has(f.kg)?' · '+String(f.kg).replace('.',',')+' kg':'');if(has(f.tiempo))return st.length+'×'+f.tiempo+' '+(f.unidadTiempo||'min');return '';}catch(e){return '';}}
+(function(){try{const st=document.createElement('style');st.textContent='.mh-quick-validate{margin:6px 0 6px 6px;border:0;border-radius:10px;background:#1f7a6b;color:#fff;font-weight:700;padding:9px 14px;font-size:14px;cursor:pointer}.mh-quick-validate:active{transform:scale(.97)}';document.head.appendChild(st);}catch(e){}})();
+function mhQuickValidate(i){
+ const a=db.rutinaActiva;if(!a||!a.items[i]||a.items[i].hecho)return;
+ try{routineSaveItem(i);}catch(e){console.warn(e);}
 }
 function readRoutineSets(i){
  const a=db.rutinaActiva,ex=a.items[i];ensureSetData(ex);
@@ -13593,6 +13611,7 @@ function renderRoutines(){
         ${routineExerciseImageHtml(ex)}
       </div>
       ${mh164VideoInfo(ex)?`<button type="button" class="set-add" style="margin:6px 0" onclick="event.preventDefault();event.stopPropagation();mh162OpenActiveExerciseVideo(${i})">🎬 Ver demostración</button>`:''}
+      ${!ex.hecho?`<button type="button" class="mh-quick-validate" onclick="event.preventDefault();event.stopPropagation();mhQuickValidate(${i})" title="Valida con los valores que aparecen (los de tu última vez)">✓ Validar${mhQuickSetsText(ex)?' · '+mhQuickSetsText(ex):''}</button>`:''}
       <span class="mh138-detail-label">${ex.hecho?'✓ Completado':'Ver detalles →'}</span>
     </summary>
     <div class="active-routine-body">
