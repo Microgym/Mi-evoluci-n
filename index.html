@@ -3679,7 +3679,7 @@ function mh132ExactCatalog(label){
 // v9.6: el Coach a veces escribe el nombre con otras palabras («Puente de glúteos en el suelo»,
 // «Zancada hacia atrás sin carga», «Flexiones»). Se compara por palabras clave, sin relleno.
 const MH_FUZZY_STOP=new Set(['de','del','la','el','los','las','en','con','sin','a','al','y','hacia','sobre','para','por','un','una','suelo','carga','peso','corporal','material','lento','lenta','controlado','controlada','basico','basica','clasico','clasica','simple','suave','tu','cuerpo']);
-const MH_FUZZY_SYN=[[/\bmovilidad toracica\b/g,'rotacion toracica'],[/\bcuatro apoyos\b/g,'cuadrupedia'],[/\bpush ?ups?\b/g,'flexiones'],[/\bsquats?\b/g,'sentadilla'],[/\blunges?\b/g,'zancada'],[/\bglute bridge\b/g,'puente gluteo'],[/\bplank\b/g,'plancha'],[/\bside plank\b/g,'plancha lateral'],[/\bestocada\b/g,'zancada'],[/\bsuperman\b/g,'superman'],[/\babdominales?\b/g,'crunch'],[/\bapoyad[oa]s?\b/g,'rodillas'],[/\bmountain climbers?\b/g,'mountain climbers'],[/\bescalador(es)?\b/g,'mountain climbers']];
+const MH_FUZZY_SYN=[[/\bmovilidad toracica\b/g,'rotacion toracica'],[/\bcuatro apoyos\b/g,'cuadrupedia'],[/\bpush ?ups?\b/g,'flexiones'],[/\bsquats?\b/g,'sentadilla'],[/\blunges?\b/g,'zancada'],[/\bglute bridge\b/g,'puente gluteo'],[/\bplank\b/g,'plancha'],[/\bside plank\b/g,'plancha lateral'],[/\bestocada\b/g,'zancada'],[/\bsuperman\b/g,'superman'],[/\babdominales?\b/g,'crunch'],[/\bapoyad[oa]s?\b/g,'rodillas'],[/\bmountain climbers?\b/g,'mountain climbers'],[/\bescalador(es)?\b/g,'mountain climbers'],[/\bunilateral\b/g,'una pierna'],[/\ba una pierna\b/g,'una pierna'],[/\bflexiones cerradas\b/g,'flexiones diamante'],[/\bisometrica en posicion baja\b/g,'isometrica pared']];
 function mhFuzzyTokens(name){
   let t=coachRoutineCleanName(name).replace(/\(.*?\)/g,' ');
   MH_FUZZY_SYN.forEach(([r,v])=>{t=t.replace(r,v);});
@@ -4044,10 +4044,20 @@ async function sendAssistantMessage(){
   const coachMessage=independentRoutine
     ?'NUEVA RUTINA INDEPENDIENTE. Crea una unica propuesta desde cero para esta solicitud. No acumules, repitas ni combines ejercicios o sesiones de recomendaciones previas. La nueva propuesta ha de ajustarse al numero de dias y ejercicios que pido. Solicitud: '+message
     :message;
-  const onlyCatalog=mh133OnlyCatalogRequest(message);
-  const allowedCatalog=onlyCatalog?mh133CatalogForRequest(message):[];
-  const noGearRoutine=!onlyCatalog&&wantsNewRoutine&&mhNoGearRequest(message);
-  const gearCatalog=noGearRoutine?mh133CatalogForRequest(message):[];
+  // v9.7: el modo «del catálogo» / «sin material» se HEREDA en las respuestas siguientes
+  // («dale más énfasis a la fuerza», «cambia el 3»…), para que el Coach siga viendo la lista.
+  let modeSource=message, ownOnly=mh133OnlyCatalogRequest(message), ownNoGear=wantsNewRoutine&&mhNoGearRequest(message);
+  if(!ownOnly&&!ownNoGear&&!/\b(?:olvida|sin restricci|cualquier ejercicio|en el gimnasio|con maquinas|con máquinas)\b/i.test(message)){
+    const prevUser=(db.assistantChat||[]).slice(0,-1).filter(m=>m.role==='user').slice(-1)[0];
+    if(prevUser&&prevUser.coachMode&&(Date.now()-Number(prevUser.createdAt||0))<6*3600e3){
+      ownOnly=!!prevUser.coachMode.onlyCatalog; ownNoGear=!!prevUser.coachMode.noGear; modeSource=prevUser.coachMode.src||message;
+    }
+  }
+  try{const cur=db.assistantChat[db.assistantChat.length-1]; if(cur&&cur.role==='user'&&(ownOnly||ownNoGear)){cur.coachMode={onlyCatalog:ownOnly,noGear:ownNoGear,src:modeSource.slice(0,400)}; saveAssistantChat();}}catch(e){}
+  const onlyCatalog=ownOnly;
+  const allowedCatalog=onlyCatalog?mh133CatalogForRequest(modeSource):[];
+  const noGearRoutine=!onlyCatalog&&ownNoGear;
+  const gearCatalog=noGearRoutine?mh133CatalogForRequest(modeSource):[];
   // v9.5: el Worker solo lee los primeros 3.500 caracteres del mensaje. La lista de ejercicios
   // va en el snapshot (campo catalogoPermitido, al principio) y aquí solo una instrucción corta.
   const catalogForCoach=noGearRoutine?gearCatalog:onlyCatalog?allowedCatalog:[];
