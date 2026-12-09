@@ -12697,12 +12697,9 @@ function volumeFigure(side,muscles,gender='male'){
  <path d="${silhouette}" fill="url(#vol-shade-${side})" opacity=".5" pointer-events="none"/>
  </svg>`;
 }
-function exportVolumeSummaryPDF(){
+function mhVolumeReportHtml(){
  const source=document.getElementById('volumeSummaryContent');
  if(!source)return;
- // Abrir en el gesto del usuario: compatible con el bloqueo de ventanas emergentes de iOS.
- const printWindow=window.open('','_blank');
- if(!printWindow){alert('No se ha podido abrir el informe. Permite las ventanas emergentes para esta página e inténtalo de nuevo.');return;}
  const content=source.cloneNode(true);
  content.querySelectorAll('.volume-footer,.volume-head button,.mh24-pdf-export').forEach(el=>el.remove());
  // Las rutas de imágenes deben ser absolutas en la nueva ventana about:blank.
@@ -12733,10 +12730,44 @@ function exportVolumeSummaryPDF(){
  @media print{.pdf-actions{display:none!important}}
  `;
  const heading=source.querySelector('.volume-head h2')?.textContent||'Resumen de entrenamiento';
- printWindow.document.open();
- printWindow.document.write('<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+volumeEscape(heading)+' · Micro Health</title><style>'+style+'</style></head><body><div class="pdf-banner"><strong>Micro Health</strong><small>Informe de entrenamiento</small></div>'+content.innerHTML+'<div class="pdf-actions" style="margin-top:20px;text-align:center"><button onclick="window.print()" style="padding:12px 22px;border:0;border-radius:10px;background:#168879;color:white;font-weight:700;font-size:15px">Guardar o compartir como PDF</button><p style="font-size:12px;color:#586976">En iPhone, utiliza Compartir desde la vista de impresión para guardar o enviar el PDF.</p></div></body></html>');
- printWindow.document.close();
- printWindow.focus();
+ return {heading,html:'<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+volumeEscape(heading)+' · Micro Health</title><style>'+style+'</style></head><body><div class="pdf-banner"><strong>Micro Health</strong><small>Informe de entrenamiento</small></div>'+content.innerHTML+'<div class="pdf-actions" style="margin-top:20px;text-align:center"><button onclick="window.print()" style="padding:12px 22px;border:0;border-radius:10px;background:#168879;color:white;font-weight:700;font-size:15px">Guardar o compartir como PDF</button><p style="font-size:12px;color:#586976">En iPhone, utiliza Compartir desde la vista de impresión para guardar o enviar el PDF.</p></div></body></html>'};
+}
+// v10.0: «Exportar PDF» genera un PDF de verdad (html2canvas + jsPDF) y lo descarga o comparte.
+function mhLoadScriptIn(doc,src){return new Promise((ok,ko)=>{const s=doc.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>ko(new Error('No se pudo cargar '+src));doc.head.appendChild(s);});}
+async function exportVolumeSummaryPDF(){
+ const rep=mhVolumeReportHtml(); if(!rep)return;
+ const btn=document.querySelector('#volumeSummaryContent .mh24-pdf-export'); const oldTxt=btn?btn.textContent:'';
+ if(btn){btn.disabled=true;btn.textContent='⏳ Generando PDF…';}
+ const ifr=document.createElement('iframe');
+ ifr.style.cssText='position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;visibility:hidden';
+ document.body.appendChild(ifr);
+ try{
+  const d=ifr.contentDocument; d.open(); d.write(rep.html.replace('<style>','<style>.pdf-actions{display:none!important}body{padding:34px 40px;width:794px}')); d.close();
+  await Promise.all([...d.images].map(im=>im.complete?null:new Promise(r=>{im.onload=im.onerror=r;})));
+  await mhLoadScriptIn(d,'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+  await mhLoadScriptIn(d,'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+  const w=ifr.contentWindow;
+  const canvas=await w.html2canvas(d.body,{scale:2,backgroundColor:'#ffffff',useCORS:true,windowWidth:794});
+  const pdf=new w.jspdf.jsPDF({unit:'mm',format:'a4',orientation:'portrait'});
+  const pw=210,ph=297,imgH=canvas.height*pw/canvas.width;
+  const img=canvas.toDataURL('image/jpeg',0.92);
+  let y=0; pdf.addImage(img,'JPEG',0,0,pw,imgH);
+  while(imgH-(y+ph)>1){ y+=ph; pdf.addPage(); pdf.addImage(img,'JPEG',0,-y,pw,imgH); }
+  const fecha=(new Date()).toISOString().slice(0,10);
+  const name=('Micro Health - '+String(rep.heading).replace(/[^\p{L}\p{N} ,.()-]+/gu,'').trim()+' - '+fecha).replace(/[\\/:*?"<>|]+/g,'-').slice(0,90)+'.pdf';
+  const blob=pdf.output('blob'); const file=new File([blob],name,{type:'application/pdf'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})&&/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)){
+    try{ await navigator.share({files:[file],title:rep.heading}); }catch(e){ if(e&&e.name!=='AbortError')throw e; }
+  }else{
+    const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }
+ }catch(err){
+  console.warn('PDF',err);
+  alert('No se ha podido crear el PDF (¿sin conexión?). Se abrirá el informe para imprimirlo o guardarlo como PDF.');
+  const wnd=window.open('','_blank'); if(wnd){wnd.document.open();wnd.document.write(rep.html);wnd.document.close();wnd.focus();}
+ }finally{
+  ifr.remove(); if(btn){btn.disabled=false;btn.textContent=oldTxt||'📄 Exportar PDF';}
+ }
 }
 function closeVolumeSummary(){const el=document.getElementById('volumeOverlay');if(el)el.hidden=true;document.body.classList.remove('volume-summary-open');}
 function openVolumeSummary(rows,meta={}){
