@@ -12665,6 +12665,16 @@ function volumeFigure(side,muscles,gender='male'){
  // v22.3.05: parejas [músculo, archivo] corregidas; antes el operador coma descartaba el músculo.
  // v22.3.04: capas derivadas de los píxeles de la propia ilustración; sin polígonos ni desplazamientos.
  // Si un músculo no tiene máscara anatómica verificable, permanece gris.
+ if(female){
+  // v9.9: figura anatómica de mujer con capas por músculo.
+  if(values['Piernas (general)']>0){values['Cuádriceps']=(values['Cuádriceps']||0)+values['Piernas (general)'];values['Isquiotibiales']=(values['Isquiotibiales']||0)+values['Piernas (general)'];}
+  if(values['Espalda (general)']>0){values['Dorsales']=(values['Dorsales']||0)+values['Espalda (general)'];}
+  const F={'Pectorales':'pectorales','Deltoides':'deltoides','Bíceps':'biceps','Abdominales':'abdominales','Oblicuos':'oblicuos','Cuádriceps':'cuadriceps','Aductores':'aductores','Gemelos':'gemelos','Trapecios':'trapecios','Tríceps':'triceps','Dorsales':'dorsales','Lumbares':'lumbares','Glúteos':'gluteos','Isquiotibiales':'isquiotibiales'};
+  const list=side==='front'?['Pectorales','Deltoides','Bíceps','Abdominales','Oblicuos','Cuádriceps','Aductores','Gemelos']:['Trapecios','Deltoides','Tríceps','Dorsales','Lumbares','Glúteos','Isquiotibiales','Gemelos'];
+  const base=`<img class="volume-layer-base" src="./muscle-female-${side}-base.webp" alt="Anatomía femenina, vista ${side==='front'?'frontal':'posterior'}" draggable="false">`;
+  const highlights=list.filter(m=>values[m]>0).map(m=>`<img class="volume-layer-color" src="./muscle-female-${side}-${F[m]}.png" alt="" aria-hidden="true" draggable="false">`).join('');
+  return `<div class="volume-anatomy-layers" role="img" aria-label="Vista ${side==='front'?'frontal':'posterior'}: músculos trabajados resaltados según la sesión">${base}${highlights}</div>`;
+ }
  if(!female){
   // v9.8: + gemelos y aductores; «Piernas (general)» colorea cuádriceps e isquios; nombre de archivo sin tilde.
   if(values['Piernas (general)']>0){values['Cuádriceps']=(values['Cuádriceps']||0)+values['Piernas (general)'];values['Isquiotibiales']=(values['Isquiotibiales']||0)+values['Piernas (general)'];}
