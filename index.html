@@ -12593,9 +12593,9 @@ function volumeMuscle(r){
  // Se usa un solo músculo principal por ejercicio para no sumar kilos dos veces.
  // Ante una máquina o movimiento ambiguo, se usa una zona general, no precisión inventada.
  if(match(/gemel|pantorrill|elevacion.*talon|soleo|calf/))return 'Gemelos';
- if(match(/curl.*(femoral|pierna)|femoral|isquio|peso muerto rumano|rumano|nordic/))return 'Isquiotibiales';
- if(match(/aductor/))return 'Aductores';
- if(match(/hip thrust|puente.*glute|patada.*glute|abductor|gluteo/))return 'Glúteos';
+ if(match(/curl.*(femoral|pierna)|femoral|isquio|peso muerto|rumano|nordic|buenos dias/))return 'Isquiotibiales';
+ if(match(/aductor|aduccion/))return 'Aductores';
+ if(match(/hip thrust|puente.*glute|patada.*glute|abductor|abduccion|gluteo|kickback|donkey/))return 'Glúteos';
  if(match(/extension.*(pierna|rodilla)|cuadricep|sissy squat/))return 'Cuádriceps';
  if(match(/prensa|sentadilla|squat|zancada|lunge|step.up|hack squat|bulgara/))return 'Cuádriceps';
  if(match(/encogimiento.*hombro|trapecio|shrug/))return 'Trapecios';
@@ -12613,17 +12613,17 @@ function volumeMuscle(r){
 function volumeRowKg(r){
  if(!r||r.esResumenRutina||r.tipo!=='fuerza')return 0;
  if(Array.isArray(r.sets)&&r.sets.length)return r.sets.reduce((sum,s)=>{
-  const kg=Number(s.kg),reps=Number(s.reps);
+  const kg=Number(String(s.kg??'').replace(',','.')),reps=Number(String(s.reps??'').replace(',','.'));
   return sum+(s.kg!==null&&s.kg!==''&&s.reps!==null&&s.reps!==''&&Number.isFinite(kg)&&Number.isFinite(reps)&&kg>0&&reps>0?kg*reps:0);
  },0);
- const kg=Number(r.kg),reps=Number(r.reps),series=Number(r.series);
+ const kg=Number(String(r.kg??'').replace(',','.')),reps=Number(String(r.reps??'').replace(',','.')),series=Number(String(r.series??'').replace(',','.'));
  return Number.isFinite(kg)&&kg>0&&Number.isFinite(reps)&&reps>0&&Number.isFinite(series)&&series>0?kg*reps*series:0;
 }
 function volumeAnalysis(rows){
  const details=(rows||[]).filter(r=>r&&!r.esResumenRutina&&r.tipo==='fuerza').map(r=>({...r,volumenKg:volumeRowKg(r),volumeZone:volumeZone(r),volumeMuscle:volumeMuscle(r)}));
  const groups={},muscles={};let total=0;
  details.forEach(r=>{total+=r.volumenKg;groups[r.volumeZone]=(groups[r.volumeZone]||0)+r.volumenKg;muscles[r.volumeMuscle]=(muscles[r.volumeMuscle]||0)+r.volumenKg;});
- return {details,total,groups:Object.entries(groups).filter(([,kg])=>kg>0).sort((a,b)=>b[1]-a[1]),muscles:Object.entries(muscles).filter(([,kg])=>kg>0).sort((a,b)=>b[1]-a[1])};
+ return {details,total,groups:Object.entries(groups).filter(([,kg])=>kg>0).sort((a,b)=>b[1]-a[1]),muscles:Object.entries(muscles).map(([m,kg])=>[m,kg>0?kg:0.001]).sort((a,b)=>b[1]-a[1])}; // v9.8: ejercicios sin kilos (peso corporal) también colorean su músculo
 }
 function volumeNumber(v){return Math.round(v).toLocaleString('es-ES');}
 function volumeEscape(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -12666,7 +12666,9 @@ function volumeFigure(side,muscles,gender='male'){
  // v22.3.04: capas derivadas de los píxeles de la propia ilustración; sin polígonos ni desplazamientos.
  // Si un músculo no tiene máscara anatómica verificable, permanece gris.
  if(!female){
-  const layers=side==='front'?[["Pectorales", "muscle-front-pectorales.png"], ["Deltoides", "muscle-front-deltoides.png"], ["Bíceps", "muscle-front-biceps.png"], ["Cuádriceps", "muscle-front-cuádriceps.png"]]:[["Deltoides", "muscle-back-deltoides.png"], ["Dorsales", "muscle-back-dorsales.png"], ["Glúteos", "muscle-back-gluteos.png"], ["Isquiotibiales", "muscle-back-isquiotibiales.png"]];
+  // v9.8: + gemelos y aductores; «Piernas (general)» colorea cuádriceps e isquios; nombre de archivo sin tilde.
+  if(values['Piernas (general)']>0){values['Cuádriceps']=(values['Cuádriceps']||0)+values['Piernas (general)'];values['Isquiotibiales']=(values['Isquiotibiales']||0)+values['Piernas (general)'];}
+  const layers=side==='front'?[["Pectorales", "muscle-front-pectorales.png"], ["Deltoides", "muscle-front-deltoides.png"], ["Bíceps", "muscle-front-biceps.png"], ["Cuádriceps", "muscle-front-cuadriceps.png"], ["Aductores", "muscle-front-aductores.png"], ["Gemelos", "muscle-front-gemelos.png"]]:[["Deltoides", "muscle-back-deltoides.png"], ["Dorsales", "muscle-back-dorsales.png"], ["Glúteos", "muscle-back-gluteos.png"], ["Isquiotibiales", "muscle-back-isquiotibiales.png"], ["Gemelos", "muscle-back-gemelos.png"]];
   const base=`<img class="volume-layer-base" src="./muscle-${side}-base.webp" alt="Anatomía masculina, vista ${side==='front'?'frontal':'posterior'}" draggable="false">`;
   const highlights=layers.filter(([muscle])=>values[muscle]>0).map(([muscle,file])=>`<img class="volume-layer-color" src="./${file}" alt="" aria-hidden="true" draggable="false">`).join('');
   return `<div class="volume-anatomy-layers" role="img" aria-label="Vista ${side==='front'?'frontal':'posterior'}: músculos trabajados resaltados según la sesión">${base}${highlights}</div>`;
