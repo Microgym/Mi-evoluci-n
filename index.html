@@ -1026,7 +1026,15 @@
     <div id="cardioSpecificFields" class="card strength-box" style="display:none">
       <h3>❤️ Datos de cardio</h3><p class="muted">Elige la actividad, indica el tiempo realizado y añade los datos de la máquina si los tienes. Después podrás revisar las kcal antes de guardar.</p>
       <label>Actividad cardio</label>
-      <select id="eCardioActividad" onchange="wizardCardioActivityChanged();previewCalories()"></select>
+      <select id="eCardioActividad" onchange="wizardCardioActivityChanged();previewCalories();mhGpsToggleBox()"></select>
+      <div id="mhGpsBox" class="mh-gps-box" hidden>
+        <div class="mh-gps-head"><b>📍 Grabar recorrido con GPS</b><small>Deja la app abierta y la pantalla encendida mientras grabas.</small></div>
+        <div class="mh-gps-stats"><div><small>Tiempo</small><b id="mhGpsTime">0:00</b></div><div><small>Distancia</small><b id="mhGpsDist">0,00 km</b></div><div><small id="mhGpsPaceLbl">Ritmo</small><b id="mhGpsPace">—</b></div></div>
+        <div id="mhGpsMap" class="mh-gps-map"></div>
+        <div class="mh-gps-actions"><button type="button" id="mhGpsStart" class="primary-small" onclick="mhGpsStart()">▶ Empezar</button><button type="button" id="mhGpsPause" onclick="mhGpsPause()" hidden>⏸ Pausa</button><button type="button" id="mhGpsStop" onclick="mhGpsStop()" hidden>⏹ Terminar</button><button type="button" id="mhGpsReset" onclick="mhGpsReset()" hidden>Borrar</button></div>
+        <div class="mh-gps-import"><button type="button" onclick="document.getElementById('mhGpxFile').click()">⌚ Importar recorrido del reloj (GPX)</button><input id="mhGpxFile" type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden onchange="mhImportGpx(this)"></div>
+        <p id="mhGpsMsg" class="muted" style="font-size:12px;margin:6px 0 0"></p>
+      </div>
       <div class="row">
         <div><label>Velocidad (km/h)</label><input id="eVelocidad" type="number" step="0.1" min="0" placeholder="Opcional"></div>
         <div><label>Inclinación (%)</label><input id="eInclinacion" type="number" step="0.5" min="0" placeholder="Opcional"></div>
@@ -7939,6 +7947,10 @@ const CARDIO_ACTIVITIES={
   remo:{label:'Remo ergómetro',mets:{suave:4.5,moderada:7.0,intensa:9.0}},
   escaladora:{label:'Escaladora / stair climber',mets:{suave:5.0,moderada:8.0,intensa:9.5}},
   natacion:{label:'Natación',mets:{suave:5.0,moderada:7.0,intensa:9.5}},
+  andar_exterior:{label:'Andar al aire libre',mets:{suave:3.0,moderada:4.3,intensa:5.3},gps:true},
+  correr_exterior:{label:'Correr al aire libre',mets:{suave:7.0,moderada:9.8,intensa:11.5},gps:true},
+  bici_exterior:{label:'Bicicleta al aire libre',mets:{suave:4.0,moderada:8.0,intensa:10.0},gps:true},
+  senderismo:{label:'Senderismo / montaña',mets:{suave:4.5,moderada:6.0,intensa:7.8},gps:true},
   otro_cardio:{label:'Otro cardio',mets:{suave:4.0,moderada:7.0,intensa:10.0}}
 };
 function populateCardioActivities(selectId='eCardioActividad'){
@@ -7950,6 +7962,7 @@ function populateCardioActivities(selectId='eCardioActividad'){
 function cardioActivityForExercise(ex){
   if(ex.cardioActividad)return ex.cardioActividad;
   const s=normText((ex.ej||'')+' '+(ex.equipo||''));
+  if(s.includes('aire libre')||s.includes('exterior')||s.includes('senderismo')||s.includes('montana')){if(s.includes('bici')||s.includes('ciclis'))return 'bici_exterior';if(s.includes('corr'))return 'correr_exterior';if(s.includes('sender')||s.includes('montan'))return 'senderismo';return 'andar_exterior';}
   if(s.includes('spinning')||s.includes('ciclo indoor'))return 'spinning';
   if(s.includes('elipt'))return 'eliptica';
   if(s.includes('bicic'))return 'bicicleta';
@@ -13977,7 +13990,7 @@ function renderTrainingHistoryActions(targetId='trainingHistoryActions'){
     }).join('');
     return `<details class="history-item" data-training-index="${i}" data-training-date="${r.fecha}" data-training-hour="${r.hora||''}">
       <summary><b>${fechaES(r.fecha)}${r.hora?' · '+r.hora:''} · ${recordGym(r)} · ${r.ej||'Actividad'}</b><div class="history-detail">${detail}</div></summary>
-      <div class="history-actions-visible">${r.tipo==='fuerza'?`<button type="button" class="set-add" onclick="openVolumeSingleHistory(${i})">💪 Ver kilos y músculos</button>`:''}<button type="button" class="edit-btn" onclick="editTrainingIndex(${i})">Modificar</button><button type="button" class="delete-btn" onclick="deleteTrainingIndex(${i})">Eliminar</button></div>
+      <div class="history-actions-visible">${r.tipo==='fuerza'?`<button type="button" class="set-add" onclick="openVolumeSingleHistory(${i})">💪 Ver kilos y músculos</button>`:''}${r.ruta&&r.ruta.pts&&r.ruta.pts.length>1?`<button type="button" class="set-add" onclick="mhShowRoute(${i})">🗺️ Ver recorrido</button>`:''}<button type="button" class="edit-btn" onclick="editTrainingIndex(${i})">Modificar</button><button type="button" class="delete-btn" onclick="deleteTrainingIndex(${i})">Eliminar</button></div>
       ${setDetail?`<div style="margin:9px 0"><b>Series registradas</b>${setDetail}</div>`:''}
       ${golfHistoryDetail(r)}
       <div class="history-date-editor">
@@ -14435,7 +14448,9 @@ function wizardSaveCardio(){
   velocidad:getNumber('eVelocidad'),inclinacion:getNumber('eInclinacion'),distancia:getNumber('eDistancia'),
   resistencia:document.getElementById('eResistencia')?.value.trim()||'',fcMedia:getNumber('eFcMedia'),
   fcMax:getNumber('eFcMax'),watts:getNumber('eWatts'),rpm:getNumber('eRpm'),
-  notas:document.getElementById('eNotas')?.value.trim()||''};
+  notas:document.getElementById('eNotas')?.value.trim()||'',
+  ruta:(window.mhGpsSavedRoute&&CARDIO_ACTIVITIES[activity]?.gps)?window.mhGpsSavedRoute:(old.ruta||null)};
+ try{window.mhGpsSavedRoute=null;}catch(e){}
  const isEdit=editingTrainingIndex!=null;
  wizardSaveInProgress=true;
  const button=document.getElementById('wizardSaveButton');if(button)button.disabled=true;
@@ -20600,13 +20615,42 @@ function bodySVG(m,H,fem,opts={}){
   const shape=`${head}<path d="${torso}"/><path d="${leg}"/><path d="${leg}" transform="scale(-1,1)"/><path d="${armD}"/><path d="${armD}" transform="scale(-1,1)"/>`;
   return shape;
 }
+let silQueue=[];
 function figure(m,H,fem,label,sub,color,ghost){
+  const id='sil'+Math.random().toString(36).slice(2,8); silQueue.push({id,m,fem,tint:null}); const cls=color==='#1f7a6b'?'now':(color==='#e4ad2d'?'goal':'start');
+  const tag=(k,v)=>`${k} <b>${Math.round(v)}</b>`; const estMark=k=>m.est&&m.est[k]?'*':'';
+  return `<figure class="mh-sil-fig ${cls}"><canvas id="${id}" class="mh-sil-cv"></canvas><figcaption><b>${label}</b><small>${sub}</small><span>${tag('Peso',m.peso)} kg</span><span>${tag('Cintura',m.cintura)}${estMark('cintura')} · ${tag('Cadera',m.cadera)}${estMark('cadera')}</span></figcaption></figure>`;
+}
+function figureSVG(m,H,fem,label,sub,color,ghost){
   const shape=bodySVG(m,H,fem);
   const g=ghost?`<g fill="none" stroke="#9aa9b3" stroke-width="0.6" stroke-dasharray="1.6 1.2">${bodySVG(ghost,H,fem)}</g>`:'';
   const tag=(k,v)=>`${k} <b>${Math.round(v)}</b>`;
   const estMark=k=>m.est&&m.est[k]?'*':'';
   return `<figure class="mh-sil-fig"><svg viewBox="-42 -2 84 ${H+4}" role="img" aria-label="${label}"><defs><linearGradient id="g${color.slice(1)}" x1="0" x2="1"><stop offset="0" stop-color="${color}" stop-opacity=".75"/><stop offset=".5" stop-color="${color}"/><stop offset="1" stop-color="${color}" stop-opacity=".75"/></linearGradient></defs>${g}<g fill="url(#g${color.slice(1)})">${shape}</g></svg>
   <figcaption><b>${label}</b><small>${sub}</small><span>${tag('Peso',m.peso)} kg</span><span>${tag('Cintura',m.cintura)}${estMark('cintura')} · ${tag('Cadera',m.cadera)}${estMark('cadera')}</span></figcaption></figure>`;
+}
+// v10.5: silueta realista. Se deforma la ilustración anatómica (hombre o mujer) fila a fila según tus perímetros.
+const SIL={
+  male:{src:'./muscle-front-base.webp',cx:263,ref:{cuello:39,pecho:104,cintura:80,cadera:96,muslo:56},
+        y:{headEnd:175,neck:200,sh:240,chest:300,waist:480,hip:560,crotch:640,thigh:720,knee:830,calf:930,ankle:1080}},
+  female:{src:'./muscle-female-front-base.webp',cx:241,ref:{cuello:31,pecho:88,cintura:66,cadera:94,muslo:54},
+        y:{headEnd:150,neck:165,sh:185,chest:240,waist:360,hip:445,crotch:478,thigh:540,knee:606,calf:672,ankle:810}}
+};
+const silImgs={};
+function silImg(src){if(!silImgs[src]){silImgs[src]=new Promise((ok,ko)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=ko;im.src=src;});}return silImgs[src];}
+function silFactors(m,cfg){
+  const f=k=>Math.max(0.8,Math.min(1.75,Math.pow((m[k]||cfg.ref[k])/cfg.ref[k],0.95)));
+  const fc=f('pecho'),fw=f('cintura'),fh=f('cadera'),ft=f('muslo'),fn=f('cuello');
+  const Y=cfg.y;
+  return [[0,1],[Y.headEnd,1],[Y.neck,fn],[Y.sh,1+(fc-1)*0.55],[Y.chest,fc],[(Y.chest+Y.waist)/2,(fc+fw)/2],[Y.waist,fw],[Y.hip,fh],[Y.crotch,(fh+ft)/2],[Y.thigh,ft],[Y.knee,1+(ft-1)*0.45],[Y.calf,1+(ft-1)*0.35],[Y.ankle,1],[99999,1]];
+}
+function lerpK(keys,y){for(let i=1;i<keys.length;i++){if(y<=keys[i][0]){const [y0,f0]=keys[i-1],[y1,f1]=keys[i];const t=(y-y0)/Math.max(1,y1-y0);const s=t*t*(3-2*t);return f0+(f1-f0)*s;}}return 1;}
+async function drawSil(cv,m,fem,tint){
+  const cfg=fem?SIL.female:SIL.male;const im=await silImg(cfg.src);
+  const W=im.width,H=im.height,OW=Math.round(W*1.45);cv.width=OW;cv.height=H;const c=cv.getContext('2d');
+  c.clearRect(0,0,OW,H);const keys=silFactors(m,cfg);const ocx=OW/2;
+  for(let y=0;y<H;y+=2){const f=lerpK(keys,y);c.drawImage(im,0,y,W,2,ocx-cfg.cx*f,y,W*f,2);}
+  if(tint){c.globalCompositeOperation='multiply';c.fillStyle=tint;c.fillRect(0,0,OW,H);c.globalCompositeOperation='destination-in';for(let y=0;y<H;y+=2){const f=lerpK(keys,y);c.drawImage(im,0,y,W,2,ocx-cfg.cx*f,y,W*f,2);}c.globalCompositeOperation='source-over';}
 }
 window.renderMhSilhouette=function(){
   const host=document.getElementById('mhSilhouetteCard'); if(!host)return;
@@ -20620,14 +20664,114 @@ window.renderMhSilhouette=function(){
   if(goalW){const e1=estimate(now.peso,H,fem),e2=estimate(goalW,H,fem);goal={peso:goalW,est:{}};['cuello','pecho','cintura','cadera','brazo'].forEach(k=>goal[k]=Math.max(10,now[k]+(e2[k]-e1[k])));goal.muslo=now.muslo*(goal.cadera/now.cadera);goal.est={cintura:true,cadera:true};}
   const f=d=>{try{return fechaES(d)}catch(e){return d}};
   const anyEst=[first,now].some(m=>m.est.cintura||m.est.cadera);
-  host.innerHTML=`<h3>🧍 Tu silueta</h3><p class="muted" style="margin:-4px 0 8px">Dibujo aproximado con tu altura (${H} cm), peso y medidas. La línea discontinua es cómo estabas al empezar.</p>
+  host.innerHTML=`<h3>🧍 Tu silueta</h3><p class="muted" style="margin:-4px 0 8px">Dibujo aproximado con tu altura (${H} cm), peso y medidas. Compara cómo cambia tu cuerpo.</p>
   <div class="mh-sil-row">${rows.length>1?figure(first,H,fem,'Al empezar',f(rows[0].fecha),'#9fb3c0'):''}${figure(now,H,fem,'Ahora',f(rows.at(-1).fecha),'#1f7a6b',rows.length>1?first:null)}${goal&&Math.abs(goal.peso-now.peso)>0.5?figure(goal,H,fem,'Objetivo','estimado','#e4ad2d',now):''}</div>
   <p class="muted" style="font-size:11.5px;margin:6px 0 0">${anyEst?'* Medida estimada con tu peso y altura: añade cintura, cadera y cuello al registrar el peso para que el dibujo sea más fiel. ':''}${goal?'El objetivo es una estimación de cómo cambiarían tus medidas con ese peso.':''}</p>`;
+  const q=silQueue; silQueue=[];
+  q.forEach(it=>{const cv=document.getElementById(it.id); if(cv)drawSil(cv,it.m,it.fem,it.tint).catch(()=>{const fig=cv.closest('figure');if(fig){const svg=document.createElement('div');svg.innerHTML=`<svg viewBox="-42 -2 84 ${H+4}"><g fill="#9fb3c0">${bodySVG(it.m,H,it.fem)}</g></svg>`;cv.replaceWith(svg.firstChild);}});});
 };
-const st=document.createElement('style');st.textContent=`.mh-sil-card h3{margin:0 0 6px}.mh-sil-row{display:flex;gap:6px;justify-content:space-around;align-items:flex-end}.mh-sil-fig{margin:0;flex:1;max-width:150px;text-align:center}.mh-sil-fig svg{width:100%;height:auto;max-height:260px}.mh-sil-fig figcaption{display:flex;flex-direction:column;gap:1px;font-size:11.5px;color:#41525e}.mh-sil-fig figcaption b{font-size:12.5px;color:#172b39}.mh-sil-fig figcaption small{color:#7a8a95;font-size:10.5px}`;document.head.appendChild(st);
+const st=document.createElement('style');st.textContent=`.mh-sil-card h3{margin:0 0 6px}.mh-sil-row{display:flex;gap:6px;justify-content:space-around;align-items:flex-end}.mh-sil-fig{margin:0;flex:1;max-width:150px;text-align:center}.mh-sil-fig{min-width:0}.mh-sil-fig svg,.mh-sil-fig canvas{display:block;width:100%;height:auto;max-height:300px;object-fit:contain;margin:0 auto}.mh-sil-fig.start canvas{opacity:.55;filter:grayscale(1)}.mh-sil-fig.goal canvas{opacity:.85}.mh-sil-fig.now figcaption b{color:#1f7a6b}.mh-sil-fig.goal figcaption b{color:#b07d10}.mh-sil-fig figcaption{display:flex;flex-direction:column;gap:1px;font-size:11.5px;color:#41525e}.mh-sil-fig figcaption b{font-size:12.5px;color:#172b39}.mh-sil-fig figcaption small{color:#7a8a95;font-size:10.5px}`;document.head.appendChild(st);
 const run=()=>{try{renderMhSilhouette()}catch(e){console.warn('silueta',e)}};
 if(typeof window.render==='function'){const o=window.render;window.render=function(...a){const r=o.apply(this,a);run();return r;};}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>setTimeout(run,300));else setTimeout(run,300);
+})();
+</script>
+
+<script id="mh104-gps">
+// v10.4 · Grabación de recorrido con GPS para cardio al aire libre.
+(function(){
+let watch=null,wake=null,timer=null,st=null;
+const $=id=>document.getElementById(id);
+const R=6371e3,rad=x=>x*Math.PI/180;
+function dist(a,b){const dLat=rad(b[0]-a[0]),dLon=rad(b[1]-a[1]);const h=Math.sin(dLat/2)**2+Math.cos(rad(a[0]))*Math.cos(rad(b[0]))*Math.sin(dLon/2)**2;return 2*R*Math.asin(Math.sqrt(h));}
+const act=()=>$('eCardioActividad')?.value;
+const isBike=()=>act()==='bici_exterior';
+window.mhGpsToggleBox=function(){const b=$('mhGpsBox');if(!b)return;b.hidden=!(CARDIO_ACTIVITIES[act()]||{}).gps;};
+function fmtT(sec){sec=Math.round(sec);const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(s).padStart(2,'0');}
+function elapsed(){if(!st)return 0;return (st.acc+(st.running?(Date.now()-st.since):0))/1000;}
+function paint(){
+  if(!st)return;const sec=elapsed(),km=st.dist/1000;
+  $('mhGpsTime').textContent=fmtT(sec);$('mhGpsDist').textContent=km.toFixed(2).replace('.',',')+' km';
+  $('mhGpsPaceLbl').textContent=isBike()?'Velocidad':'Ritmo';
+  $('mhGpsPace').textContent=km>0.05?(isBike()?(km/(sec/3600)).toFixed(1).replace('.',',')+' km/h':fmtT(sec/km)+' /km'):'—';
+  $('mhGpsMap').innerHTML=routeSVG(st.pts.map(p=>[p[0],p[1]]),300,160);
+}
+function routeSVG(pts,W,H){
+  if(!pts||pts.length<2)return `<div class="mh-gps-empty">${pts&&pts.length?'Esperando movimiento…':'El recorrido aparecerá aquí'}</div>`;
+  const la=pts.map(p=>p[0]),lo=pts.map(p=>p[1]);const k=Math.cos(rad((Math.min(...la)+Math.max(...la))/2));
+  const x0=Math.min(...lo),x1=Math.max(...lo),y0=Math.min(...la),y1=Math.max(...la);
+  const sw=Math.max((x1-x0)*k,1e-6),sh=Math.max(y1-y0,1e-6),sc=Math.min((W-20)/sw,(H-20)/sh);
+  const ox=(W-sw*sc)/2,oy=(H-sh*sc)/2;
+  const P=p=>[(ox+(p[1]-x0)*k*sc).toFixed(1),(H-oy-(p[0]-y0)*sc).toFixed(1)];
+  const d=pts.map((p,i)=>(i?'L':'M')+P(p).join(',')).join(' ');const a=P(pts[0]),b=P(pts.at(-1));
+  return `<svg viewBox="0 0 ${W} ${H}" class="mh-gps-svg"><rect width="${W}" height="${H}" rx="10" fill="#eef4f2"/><path d="${d}" fill="none" stroke="#1f7a6b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${a[0]}" cy="${a[1]}" r="6" fill="#2E9E6B" stroke="#fff" stroke-width="2"/><circle cx="${b[0]}" cy="${b[1]}" r="6" fill="#d84b5a" stroke="#fff" stroke-width="2"/></svg>`;
+}
+window.mhRouteSVG=routeSVG;
+async function keepAwake(on){try{if(on&&'wakeLock' in navigator){wake=await navigator.wakeLock.request('screen');}else if(!on&&wake){await wake.release();wake=null;}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&st&&st.running)keepAwake(true);});
+function onPos(pos){
+  if(!st||!st.running)return;const c=pos.coords;
+  if(c.accuracy>40){$('mhGpsMsg').textContent='Señal GPS débil (±'+Math.round(c.accuracy)+' m)… sigue en exterior.';return;}
+  const p=[+c.latitude.toFixed(6),+c.longitude.toFixed(6),Math.round(pos.timestamp/1000)];
+  const last=st.pts.at(-1);
+  if(last){const d=dist(last,p);const dt=Math.max(1,p[2]-last[2]);const v=d/dt;
+    if(d<4)return; if(v>(isBike()?25:12))return; st.dist+=d;}
+  st.pts.push(p);$('mhGpsMsg').textContent='GPS activo · precisión ±'+Math.round(c.accuracy)+' m';paint();
+}
+function onErr(e){$('mhGpsMsg').textContent=e.code===1?'Has denegado el permiso de ubicación. Actívalo en los ajustes del navegador para esta web.':'No se recibe la ubicación ('+e.message+').';}
+function btns(){const r=st&&st.running,has=!!st;$('mhGpsStart').hidden=r;$('mhGpsStart').textContent=has?'▶ Continuar':'▶ Empezar';$('mhGpsPause').hidden=!r;$('mhGpsStop').hidden=!has;$('mhGpsReset').hidden=!has||r;}
+window.mhGpsStart=function(){
+  if(!('geolocation' in navigator))return alert('Este dispositivo no permite usar el GPS desde la web.');
+  if(!st)st={pts:[],dist:0,acc:0,since:Date.now(),running:true,start:new Date().toISOString()};else{st.running=true;st.since=Date.now();}
+  watch=navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:0,timeout:20000});
+  keepAwake(true);clearInterval(timer);timer=setInterval(paint,1000);$('mhGpsMsg').textContent='Buscando señal GPS…';btns();paint();
+};
+window.mhGpsPause=function(){if(!st)return;st.acc+=Date.now()-st.since;st.running=false;if(watch!=null)navigator.geolocation.clearWatch(watch);watch=null;keepAwake(false);$('mhGpsMsg').textContent='En pausa.';btns();paint();};
+window.mhGpsStop=function(){
+  if(!st)return;if(st.running)mhGpsPause();
+  const sec=elapsed(),km=st.dist/1000;
+  const set=(id,v)=>{const el=$(id);if(el&&v!=null){el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));}};
+  set('eDistancia',km.toFixed(2));if(sec>0&&km>0)set('eVelocidad',(km/(sec/3600)).toFixed(1));
+  set('eDuracion',Math.max(1,Math.round(sec/60)));
+  // Guardar el recorrido simplificado (máx. ~400 puntos) para el registro.
+  const step=Math.max(1,Math.ceil(st.pts.length/400));
+  window.mhGpsSavedRoute={pts:st.pts.filter((_,i)=>i%step===0||i===st.pts.length-1).map(p=>[p[0],p[1]]),km:+km.toFixed(2),seg:Math.round(sec),inicio:st.start};
+  clearInterval(timer);$('mhGpsMsg').textContent='✓ Recorrido listo: '+km.toFixed(2).replace('.',',')+' km en '+fmtT(sec)+'. Ya he rellenado distancia, duración y velocidad; revisa y guarda.';
+  try{previewCalories();}catch(e){}btns();
+};
+// v10.6: importar un recorrido GPX (Apple Watch vía Strava, HealthFit, WorkOutDoors…).
+window.mhImportGpx=function(input){
+  const f=input.files&&input.files[0];if(!f)return;
+  const rd=new FileReader();rd.onload=()=>{try{
+    const xml=new DOMParser().parseFromString(String(rd.result),'application/xml');
+    const nodes=[...xml.getElementsByTagName('trkpt'),...xml.getElementsByTagName('rtept')];
+    const pts=nodes.map(n=>{const t=n.getElementsByTagName('time')[0];return [+(+n.getAttribute('lat')).toFixed(6),+(+n.getAttribute('lon')).toFixed(6),t?Math.round(Date.parse(t.textContent)/1000):null];}).filter(p=>Number.isFinite(p[0])&&Number.isFinite(p[1]));
+    if(pts.length<2){alert('El archivo no tiene un recorrido válido (GPX con puntos de ruta).');return;}
+    let d=0;for(let i=1;i<pts.length;i++)d+=dist(pts[i-1],pts[i]);
+    const t0=pts.find(p=>p[2])?.[2],t1=[...pts].reverse().find(p=>p[2])?.[2];const sec=t0&&t1?Math.max(0,t1-t0):0;
+    st={pts,dist:d,acc:sec*1000,since:Date.now(),running:false,start:t0?new Date(t0*1000).toISOString():new Date().toISOString()};
+    paint();
+    if(t0){const dt=new Date(t0*1000);const pad=n=>String(n).padStart(2,'0');const fe=document.getElementById('eFecha'),ho=document.getElementById('eHora');
+      if(ho)ho.value=pad(dt.getHours())+':'+pad(dt.getMinutes());
+      if(fe){const iso=dt.getFullYear()+'-'+pad(dt.getMonth()+1)+'-'+pad(dt.getDate());fe.value=fe.type==='date'?iso:pad(dt.getDate())+'/'+pad(dt.getMonth()+1)+'/'+dt.getFullYear();}}
+    mhGpsStop();
+    if(!sec)$('mhGpsMsg').textContent+=' (El archivo no trae horas: escribe tú la duración.)';
+  }catch(e){alert('No he podido leer el archivo GPX.');}finally{input.value='';}};
+  rd.readAsText(f);
+};
+window.mhGpsReset=function(){if(st&&st.running)return;if(!confirm('¿Borrar el recorrido grabado?'))return;st=null;window.mhGpsSavedRoute=null;$('mhGpsMap').innerHTML=routeSVG([],300,160);$('mhGpsTime').textContent='0:00';$('mhGpsDist').textContent='0,00 km';$('mhGpsPace').textContent='—';$('mhGpsMsg').textContent='';btns();};
+window.mhShowRoute=function(i){
+  const r=(db.entreno||[])[i];if(!r||!r.ruta)return;const ru=r.ruta;
+  const sec=ru.seg||((r.duracion||0)*60),km=ru.km||r.distancia||0;const bike=r.cardioActividad==='bici_exterior';
+  const ov=document.createElement('div');ov.className='mh-route-ov';ov.onclick=e=>{if(e.target===ov)ov.remove();};
+  ov.innerHTML=`<div class="mh-route-card"><h3>🗺️ ${r.ej}</h3><p class="muted">${(()=>{try{return fechaES(r.fecha)}catch(e){return r.fecha}})()} · ${String(km).replace('.',',')} km · ${fmtT(sec)} · ${km>0&&sec>0?(bike?(km/(sec/3600)).toFixed(1).replace('.',',')+' km/h':fmtT(sec/km)+' /km'):''}</p><div class="mh-route-map" id="mhRouteMap">${routeSVG(ru.pts,340,260)}</div><p class="muted" style="font-size:11px">🟢 salida · 🔴 llegada</p><button type="button" class="primary" onclick="this.closest('.mh-route-ov').remove()">Cerrar</button></div>`;
+  document.body.appendChild(ov);
+  // Mapa real (OpenStreetMap) si hay conexión; si no, se queda el dibujo.
+  const L0=()=>{try{const L=window.L;const box=document.getElementById('mhRouteMap');if(!box)return;box.innerHTML='';box.style.height='260px';const map=L.map(box,{zoomControl:true,attributionControl:true});L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);const line=L.polyline(ru.pts,{color:'#1f7a6b',weight:5}).addTo(map);L.circleMarker(ru.pts[0],{radius:7,color:'#fff',fillColor:'#2E9E6B',fillOpacity:1}).addTo(map);L.circleMarker(ru.pts.at(-1),{radius:7,color:'#fff',fillColor:'#d84b5a',fillOpacity:1}).addTo(map);map.fitBounds(line.getBounds(),{padding:[16,16]});}catch(e){}};
+  if(window.L)L0();else{const css=document.createElement('link');css.rel='stylesheet';css.href='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';document.head.appendChild(css);const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';sc.onload=L0;document.head.appendChild(sc);}
+};
+const css=document.createElement('style');css.textContent=`.mh-gps-box{border:1.5px solid #bfe0d6;background:#f4fbf8;border-radius:14px;padding:12px;margin:10px 0}.mh-gps-head{display:flex;flex-direction:column;gap:2px;margin-bottom:8px}.mh-gps-head small{color:#5a6b74;font-size:12px}.mh-gps-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center;margin-bottom:8px}.mh-gps-stats small{display:block;font-size:11px;color:#5a6b74}.mh-gps-stats b{font-size:19px;color:#0f4c5c}.mh-gps-map{min-height:120px}.mh-gps-svg{width:100%;height:auto;display:block}.mh-gps-empty{height:120px;border-radius:10px;background:#eef4f2;display:flex;align-items:center;justify-content:center;color:#7a8a95;font-size:13px}.mh-gps-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.mh-gps-actions button{flex:1;min-width:90px;padding:10px;border-radius:10px;border:1px solid #cfdce0;background:#fff;font-weight:700}.mh-gps-actions .primary-small{background:#1f7a6b;color:#fff;border-color:#1f7a6b}.mh-gps-import{margin-top:8px}.mh-gps-import button{width:100%;padding:10px;border-radius:10px;border:1px dashed #1f7a6b;background:#fff;color:#1f7a6b;font-weight:700}.mh-route-ov{position:fixed;inset:0;background:rgba(10,25,35,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:14px}.mh-route-card{background:#fff;border-radius:16px;padding:16px;width:100%;max-width:420px}.mh-route-card h3{margin:0 0 4px}.mh-route-map{border-radius:12px;overflow:hidden;margin:8px 0}`;document.head.appendChild(css);
+setTimeout(()=>{try{mhGpsToggleBox()}catch(e){}},500);
 })();
 </script>
 </body></html>
